@@ -1,4 +1,4 @@
-export type Provider = "ark" | "dashscope";
+export type Provider = "ark" | "dashscope" | "happywan";
 
 export type StudioMode = "script" | "frames" | "refs" | "edit" | "extend";
 

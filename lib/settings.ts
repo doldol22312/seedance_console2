@@ -14,7 +14,14 @@ export const PROVIDER_DEFAULTS: Record<Provider, ProviderConfig> = {
     baseUrl: "https://dashscope-intl.aliyuncs.com",
     model: "wan3.0-video",
   },
+  happywan: {
+    apiKey: "",
+    baseUrl: "https://dashscope-intl.aliyuncs.com",
+    model: "happywan",
+  },
 };
+
+const ALL_PROVIDERS: Provider[] = ["ark", "dashscope", "happywan"];
 
 type SettingsFile = {
   provider?: Provider;
@@ -23,10 +30,17 @@ type SettingsFile = {
 };
 
 function isProvider(value: unknown): value is Provider {
-  return value === "ark" || value === "dashscope";
+  return value === "ark" || value === "dashscope" || value === "happywan";
 }
 
 function envConfig(provider: Provider): Partial<ProviderConfig> {
+  if (provider === "happywan") {
+    return {
+      apiKey: process.env.HAPPYWAN_API_KEY || process.env.DASHSCOPE_API_KEY || "",
+      baseUrl: process.env.HAPPYWAN_BASE_URL || process.env.DASHSCOPE_BASE_URL || "",
+      model: process.env.HAPPYWAN_MODEL || "",
+    };
+  }
   if (provider === "dashscope") {
     return {
       apiKey: process.env.DASHSCOPE_API_KEY || "",
@@ -116,14 +130,14 @@ function toPublic(config: ProviderConfig): PublicProviderConfig {
 }
 
 export function toPublicSettings(settings: Settings): PublicSettings {
-  const other: Provider = settings.provider === "ark" ? "dashscope" : "ark";
+  const providers = {} as Record<Provider, PublicProviderConfig>;
+  for (const id of ALL_PROVIDERS) {
+    providers[id] = toPublic(id === settings.provider ? settings : getProviderConfig(id));
+  }
   return {
     provider: settings.provider,
     ...toPublic(settings),
-    providers: {
-      [settings.provider]: toPublic(settings),
-      [other]: toPublic(getProviderConfig(other)),
-    } as Record<Provider, PublicProviderConfig>,
+    providers,
     outputsDir: getOutputsDir(),
     outputsDirDefault: OUTPUTS_DIR,
   };
@@ -147,6 +161,7 @@ export function saveSettings(next: {
   const slots: Record<Provider, ProviderConfig> = {
     ark: resolveProviderConfig("ark"),
     dashscope: resolveProviderConfig("dashscope"),
+    happywan: resolveProviderConfig("happywan"),
   };
   // One-time migration of a legacy flat file into its provider slot.
   if (Object.keys(legacy).length && legacyOwner) {

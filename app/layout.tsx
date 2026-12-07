@@ -22,8 +22,9 @@ const mono = IBM_Plex_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Seedance / Wan · Telecine",
-  description: "Generate videos with Doubao Seedance 2.5 on Volcano Engine Ark and Wan 3.0 on Alibaba Model Studio.",
+  title: "Seedance / Wan / HappyWan · Telecine",
+  description:
+    "Generate videos with Doubao Seedance 2.5 on Volcano Engine Ark and Wan 3.0 / HappyWan on Alibaba Model Studio & QwenCloud.",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

@@ -6,16 +6,22 @@ import {
   type SeedanceModel,
   type SeedanceResolution,
 } from "./seedance-pricing";
-import { quoteWan3, wanRegion, type Wan3Resolution } from "./wan-pricing";
+import { quoteHappyWan, quoteWan3, wanRegion, type HappyWanModel, type Wan3Resolution } from "./wan-pricing";
 
 export { formatMoney };
 export type { Currency };
 
 export type PricedWanModel = "wan3.0-video" | "wan3.0-video-prime";
+export type PricedHappyWanModel = HappyWanModel;
 
 const WAN_LABELS: Record<PricedWanModel, string> = {
   "wan3.0-video": "Wan 3.0",
   "wan3.0-video-prime": "Wan 3.0 Prime",
+};
+
+const HAPPYWAN_LABELS: Record<PricedHappyWanModel, string> = {
+  happywan: "HappyWan",
+  "happywan-prime": "HappyWan Prime",
 };
 
 // Matches wan3.0-video, wan-3, wan_3-prime… but not wan30 or wan2.x.
@@ -25,6 +31,12 @@ export function pricedWanModel(model?: string): PricedWanModel | undefined {
   const id = (model || "").trim().toLowerCase();
   if (!WAN3_PATTERN.test(id)) return undefined;
   return id.includes("prime") ? "wan3.0-video-prime" : "wan3.0-video";
+}
+
+export function pricedHappyWanModel(model?: string): PricedHappyWanModel | undefined {
+  const id = (model || "").trim().toLowerCase();
+  if (!id.includes("happywan")) return undefined;
+  return id.includes("prime") ? "happywan-prime" : "happywan";
 }
 
 // Seedance is token-billed: tokensPerSecond × rate per 1M tokens, with a 4s
@@ -148,11 +160,43 @@ function estimateSeedance(
   }
 }
 
+function estimateHappyWan(model: PricedHappyWanModel, input: PriceInput): PriceEstimate {
+  const adaptive = input.duration < 0;
+  const min = adaptive ? input.minDuration ?? 2 : input.duration;
+  const max = adaptive ? input.maxDuration ?? 45 : input.duration;
+  const region = wanRegion(input.baseUrl);
+
+  const quote = (outputSeconds: number) =>
+    quoteHappyWan({
+      model,
+      resolution: input.resolution.toUpperCase() as Wan3Resolution,
+      region,
+      outputSeconds,
+      inputSeconds: input.inputSeconds ?? 0,
+    });
+
+  const low = quote(min);
+  const high = adaptive ? quote(max) : low;
+  return {
+    label: HAPPYWAN_LABELS[model],
+    note: `list price · ${region}`,
+    provider: "happywan",
+    resolution: input.resolution,
+    currency: "USD",
+    adaptive,
+    seconds: { min, max },
+    cost: { min: low.cost, max: high.cost },
+    rate: low.ratePerSecond,
+  };
+}
+
 // `duration` below zero is the provider's auto-length mode (-1): the model
 // picks any length in [minDuration, maxDuration], so the price is a range.
 export function estimatePrice(input: PriceInput): PriceEstimate | undefined {
   const seedance = pricedSeedanceModel(input.model);
   if (seedance) return estimateSeedance(seedance, input);
+  const happywan = pricedHappyWanModel(input.model);
+  if (happywan) return estimateHappyWan(happywan, input);
   const wan = pricedWanModel(input.model);
   if (wan) return estimateWan(wan, input);
   return undefined;

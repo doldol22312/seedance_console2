@@ -2,7 +2,7 @@ import path from "node:path";
 import { NextResponse } from "next/server";
 import { jsonError } from "@/lib/http";
 import { cancelTask, getTask } from "@/lib/ark";
-import { cancelWanTask, getWanTask } from "@/lib/dashscope";
+import { cancelWanTask, getWanTask, isHappyWanModel } from "@/lib/dashscope";
 import { getJob, patchJob } from "@/lib/jobs";
 import { downloadToOutputs } from "@/lib/media";
 import type { Job, Provider } from "@/lib/types";
@@ -18,11 +18,13 @@ function providerOf(job?: Job): Provider {
 }
 
 async function fetchTask(provider: Provider, taskId: string): Promise<RemoteTask> {
-  return provider === "dashscope" ? getWanTask(taskId) : getTask(taskId);
+  return provider === "dashscope" || provider === "happywan"
+    ? getWanTask(taskId, provider)
+    : getTask(taskId);
 }
 
 async function cancelRemote(provider: Provider, taskId: string) {
-  if (provider === "dashscope") return cancelWanTask(taskId);
+  if (provider === "dashscope" || provider === "happywan") return cancelWanTask(taskId, provider);
   return cancelTask(taskId);
 }
 
@@ -43,7 +45,9 @@ async function hydrateJob(taskId: string) {
   if (!next) return remote;
 
   if (remote.status === "succeeded" && remote.videoUrl && !next.localVideo) {
-    const wantsMov = provider !== "dashscope" && next.params.outputFormat === "mov";
+    const wantsMov =
+      (provider !== "dashscope" || isHappyWanModel(next.model)) &&
+      next.params.outputFormat === "mov";
     const ext = wantsMov ? ".mov" : ".mp4";
     try {
       const localVideo = await downloadToOutputs(remote.videoUrl, `${next.arkId}${ext}`);

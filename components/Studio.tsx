@@ -15,13 +15,22 @@ import type {
 } from "@/lib/types";
 import { estimatePrice, formatPriceRange } from "@/lib/pricing";
 
-const MODES: { id: StudioMode; title: string; line: string; hint: string; wanHint: string; heading: string }[] = [
+const MODES: {
+  id: StudioMode;
+  title: string;
+  line: string;
+  hint: string;
+  wanHint: string;
+  happywanHint: string;
+  heading: string;
+}[] = [
   {
     id: "script",
     title: "SCRIPT",
     line: "Text to video",
     hint: "Write a shot like a scene: action, camera, light, sound, and the last beat. Seedance 2.5 will hold a single take up to 30 seconds.",
     wanHint: "Write a shot like a scene: action, camera, light, sound, and the last beat. Wan 3.0 holds a single take up to 30 seconds at 30fps.",
+    happywanHint: "Write a shot like a scene: action, camera, light, sound, and the last beat. HappyWan holds a single take up to 45 seconds at 24fps.",
     heading: "INT. OPEN STAGE — NIGHT",
   },
   {
@@ -30,6 +39,7 @@ const MODES: { id: StudioMode; title: string; line: string; hint: string; wanHin
     line: "First / last still",
     hint: "Lock the opening image, optionally the closing image. Ratio follows the first frame. Cite nothing — the stills are the picture.",
     wanHint: "Lock the opening image, optionally the closing image. Wan 3.0 animates between the two stills; ratio stays adaptive.",
+    happywanHint: "Lock the opening still, closing still, or both. HappyWan animates to match; ratio stays adaptive.",
     heading: "INT. GATE — CONTINUOUS",
   },
   {
@@ -38,6 +48,7 @@ const MODES: { id: StudioMode; title: string; line: string; hint: string; wanHin
     line: "Multimodal cues",
     hint: "Up to 30 images, 10 videos, 10 audio files. Call them @Image1, @Video1, @Audio1 in the prompt so each asset has a job.",
     wanHint: "Up to 10 images, 5 videos (≤15s), 5 audio clips, plus one file or web link. Call them Image 1, Video 1, Audio 1 in the prompt.",
+    happywanHint: "Up to 50 images, 10 videos (≤45s), and 10 audio clips (≤45s) — 70 assets max. Call them Image 1, Video 1, Audio 1 in the prompt.",
     heading: "INT. REFERENCE BAY — NIGHT",
   },
   {
@@ -46,6 +57,7 @@ const MODES: { id: StudioMode; title: string; line: string; hint: string; wanHin
     line: "Edit a clip",
     hint: "Put the source in @Video1. Use replace / remove / add / modify. Duration and ratio stay locked to the original take.",
     wanHint: "Wan 3.0 has no dedicated edit call — the source rides along as Video 1 reference. Input plus output must stay under 30 seconds.",
+    happywanHint: "Put the source in Video 1 (optional images/audio). HappyWan pins edit mode; duration and ratio stay locked to the source.",
     heading: "INT. CUTTING ROOM — NIGHT",
   },
   {
@@ -54,6 +66,7 @@ const MODES: { id: StudioMode; title: string; line: string; hint: string; wanHin
     line: "Continue the take",
     hint: "Source clip as @Video1. Say whether to extend forward or back, then describe what happens next. Ratio stays adaptive.",
     wanHint: "Source clip as Video 1 reference. Describe what happens next. Input plus output must stay under 30 seconds.",
+    happywanHint: "Source clip as Video 1. Say whether to extend forward, backward, or both, then describe what happens next. Ratio stays adaptive.",
     heading: "EXT. CONTINUATION — DAY",
   },
 ];
@@ -96,6 +109,7 @@ const WAN_CHIPS: Record<StudioMode, string[]> = {
   refs: [
     "Image 1 holds Image 3 and plays the song from Audio 1 on the chair in Image 4.",
     "Video 1 walks past Image 1 and says: “That sounds beautiful, can you sing it again?”",
+    "Seamlessly replace the character in Video 1 with Image 1, keeping Video 1's framing, poses, expressions, and timing; leave everything else unchanged.",
     "Read the deck in File 1, then cut a launch film for the product it describes.",
   ],
   edit: [
@@ -105,6 +119,31 @@ const WAN_CHIPS: Record<StudioMode, string[]> = {
   extend: [
     "Extend Video 1 forward: she opens the door and steps into the gallery.",
     "Continue Video 1 for eight more seconds, same lens and pace.",
+  ],
+};
+
+const HAPPYWAN_CHIPS: Record<StudioMode, string[]> = {
+  script: [
+    "A kitten runs across a rooftop in the moonlight, city neon lights flickering in the distance, smooth tracking shot.",
+    "Long single-take walk through a rainy night market, handheld 35mm, natural dialogue and ambient sound.",
+    "Macro product film emerging from velvet darkness, dramatic rim lighting, 24fps cinematic grain.",
+  ],
+  frames: [
+    "Animate the first frame; land seamlessly on the last frame.",
+    "Slow push-in as the light shifts from cool dawn to warm gold.",
+  ],
+  refs: [
+    "Video 1 holds Image 3 and plays the song from Audio 1 on the chair in Image 4.",
+    "Image 1 walks past Video 1 and says: “That sounds wonderful, could you sing it again?”",
+    "Replace the subject in Video 1 with Image 1 while keeping framing, motion, and timing locked.",
+  ],
+  edit: [
+    "Transform the entire scene in Video 1 into stop-motion clay animation.",
+    "Replace the sky in Video 1 with an approaching storm; keep the actor and camera motion locked.",
+  ],
+  extend: [
+    "Extend Video 1 after its end: she opens the door and steps into the sunlit courtyard.",
+    "Extend Video 1 backward to show how the character arrived at the table.",
   ],
 };
 
@@ -118,9 +157,14 @@ const PROVIDERS: Record<
     version: string;
     ratios: Ratio[];
     minDuration: number;
+    maxDuration: number;
     maxImages: number;
     maxVideos: number;
     maxAudios: number;
+    defaultBaseUrl: string;
+    defaultModel: string;
+    baseUrlPresets?: { label: string; value: string }[];
+    modelPresets?: string[];
     features: { outputFormat: boolean; returnLastFrame: boolean; webSearch: boolean; promptExtend: boolean };
     keyPlaceholder: string;
     sheetCopy: string;
@@ -134,9 +178,12 @@ const PROVIDERS: Record<
     version: "2.5",
     ratios: RATIOS,
     minDuration: 4,
+    maxDuration: 30,
     maxImages: 30,
     maxVideos: 10,
     maxAudios: 10,
+    defaultBaseUrl: "https://ark.cn-beijing.volces.com/api/v3",
+    defaultModel: "doubao-seedance-2-5-260628",
     features: { outputFormat: true, returnLastFrame: true, webSearch: true, promptExtend: false },
     keyPlaceholder: "ARK_API_KEY",
     sheetCopy:
@@ -150,13 +197,46 @@ const PROVIDERS: Record<
     version: "3.0",
     ratios: ["16:9", "9:16", "1:1", "4:3", "3:4", "adaptive"],
     minDuration: 2,
+    maxDuration: 30,
     maxImages: 10,
     maxVideos: 5,
     maxAudios: 5,
+    defaultBaseUrl: "https://dashscope-intl.aliyuncs.com",
+    defaultModel: "wan3.0-video",
+    baseUrlPresets: [
+      { label: "Global", value: "https://dashscope-intl.aliyuncs.com" },
+      { label: "China", value: "https://dashscope.aliyuncs.com" },
+    ],
+    modelPresets: ["wan3.0-video", "wan3.0-video-prime"],
     features: { outputFormat: false, returnLastFrame: false, webSearch: false, promptExtend: true },
     keyPlaceholder: "DASHSCOPE_API_KEY",
     sheetCopy:
-      "Create an API key in Alibaba Cloud Model Studio (Singapore), then paste it here. Calls go to dashscope-intl.aliyuncs.com. The key stays on this machine in data/settings.json.",
+      "Create an API key in Alibaba Cloud Model Studio, then paste it here. Key, host, and model must belong to the same region. The key stays on this machine in data/settings.json.",
+  },
+  happywan: {
+    label: "Alibaba / QwenCloud · HappyWan",
+    sheetLabel: "Alibaba / QwenCloud — HappyWan",
+    eyebrow: "Alibaba Model Studio · QwenCloud",
+    word: "HAPPYWAN",
+    version: "",
+    ratios: RATIOS,
+    minDuration: 2,
+    maxDuration: 45,
+    maxImages: 50,
+    maxVideos: 10,
+    maxAudios: 10,
+    defaultBaseUrl: "https://dashscope-intl.aliyuncs.com",
+    defaultModel: "happywan",
+    baseUrlPresets: [
+      { label: "Global", value: "https://dashscope-intl.aliyuncs.com" },
+      { label: "China", value: "https://dashscope.aliyuncs.com" },
+      { label: "QwenCloud", value: "https://ap-southeast-1.maas.qwencloudapi.com" },
+    ],
+    modelPresets: ["happywan", "happywan-prime"],
+    features: { outputFormat: true, returnLastFrame: true, webSearch: false, promptExtend: false },
+    keyPlaceholder: "DASHSCOPE_API_KEY",
+    sheetCopy:
+      "Paste an Alibaba Cloud Model Studio key (Global: dashscope-intl.aliyuncs.com, China: dashscope.aliyuncs.com) or QwenCloud key (ap-southeast-1.maas.qwencloudapi.com). Key, host, and model must belong to the same region.",
   },
 };
 
@@ -285,22 +365,40 @@ export default function Studio() {
   const recording = Boolean(pendingKey);
   const modeMeta = MODES.find((item) => item.id === mode)!;
   const ratioLocked = mode === "frames" || mode === "edit" || mode === "extend";
-  const durationLocked = provider === "ark" && mode === "edit";
+  const durationLocked = (provider === "ark" || provider === "happywan") && mode === "edit";
   const refAssetCount =
     images.length + videos.length + audios.length + files.length + links.length;
   const hasMedia =
     mode === "frames"
-      ? Boolean(firstFrame)
+      ? provider === "happywan"
+        ? Boolean(firstFrame || lastFrame)
+        : Boolean(firstFrame)
       : mode === "script"
         ? false
         : mode === "refs"
           ? refAssetCount > 0
           : videos.length > 0;
   const needsPrompt = provider === "ark" || !hasMedia;
-  const chips = provider === "dashscope" ? WAN_CHIPS[mode] : PROMPT_CHIPS[mode];
-  const hint = provider === "dashscope" ? modeMeta.wanHint : modeMeta.hint;
+  const chips =
+    provider === "happywan"
+      ? HAPPYWAN_CHIPS[mode]
+      : provider === "dashscope"
+        ? WAN_CHIPS[mode]
+        : PROMPT_CHIPS[mode];
+  const hint =
+    provider === "happywan"
+      ? modeMeta.happywanHint
+      : provider === "dashscope"
+        ? modeMeta.wanHint
+        : modeMeta.hint;
+  const displayVersion =
+    provider === "happywan"
+      ? settings?.model?.toLowerCase().includes("prime")
+        ? "PRIME"
+        : ""
+      : meta.version;
 
-  // Seedance / Wan price for the current model, length, and resolution.
+  // Seedance / Wan / HappyWan price for the current model, length, and resolution.
   // A locked or automatic length is sent as -1, so the quote is a range.
   const priceEstimate = useMemo(() => {
     const inputSeconds = videos.length
@@ -311,7 +409,7 @@ export default function Studio() {
       resolution,
       duration: autoDuration || durationLocked ? -1 : duration,
       minDuration: meta.minDuration,
-      maxDuration: 30,
+      maxDuration: meta.maxDuration,
       inputSeconds,
       baseUrl: settings?.baseUrl,
       currency: "USD",
@@ -324,6 +422,7 @@ export default function Studio() {
     autoDuration,
     durationLocked,
     meta.minDuration,
+    meta.maxDuration,
     videos,
   ]);
 
@@ -375,11 +474,12 @@ export default function Studio() {
 
   // Keep form values inside the active provider's limits.
   useEffect(() => {
-    if (provider === "dashscope") {
-      if (!meta.ratios.includes(ratio)) setRatio("16:9");
-      if (duration < meta.minDuration) setDuration(meta.minDuration);
-      setOutputFormat("mp4");
-      if (urlKind === "file" || urlKind === "link") setUrlKind("image");
+    if (!meta.ratios.includes(ratio)) setRatio("16:9");
+    if (duration < meta.minDuration) setDuration(meta.minDuration);
+    if (duration > meta.maxDuration) setDuration(meta.maxDuration);
+    if (!meta.features.outputFormat) setOutputFormat("mp4");
+    if (provider !== "dashscope" && (urlKind === "file" || urlKind === "link")) {
+      setUrlKind("image");
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [provider]);
@@ -407,7 +507,7 @@ export default function Studio() {
 
   const cite = useCallback(
     (label: string, index: number) =>
-      provider === "dashscope" ? `${label} ${index + 1}` : `@${label}${index + 1}`,
+      provider === "ark" ? `@${label}${index + 1}` : `${label} ${index + 1}`,
     [provider],
   );
 
@@ -460,11 +560,9 @@ export default function Studio() {
       kind === "image" ? setImages : kind === "video" ? setVideos : setAudios;
     setter((current) => {
       if (current.length >= max) {
-        setError(
-          provider === "dashscope"
-            ? `Wan 3.0 allows ${max} ${kind}${max > 1 ? "s" : ""} per request.`
-            : `Seedance 2.5 allows ${max} ${kind}${max > 1 ? "s" : ""} per request.`,
-        );
+        const name =
+          provider === "happywan" ? "HappyWan" : provider === "dashscope" ? "Wan 3.0" : "Seedance 2.5";
+        setError(`${name} allows ${max} ${kind}${max > 1 ? "s" : ""} per request.`);
         return current;
       }
       return [...current, ref];
@@ -534,10 +632,10 @@ export default function Studio() {
         resolution,
         generateAudio,
         watermark,
-        outputFormat: provider === "dashscope" ? "mp4" : outputFormat,
-        returnLastFrame: provider === "dashscope" ? false : returnLastFrame,
-        webSearch: provider === "dashscope" ? false : webSearch,
-        promptExtend,
+        outputFormat: meta.features.outputFormat ? outputFormat : "mp4",
+        returnLastFrame: meta.features.returnLastFrame ? returnLastFrame : false,
+        webSearch: meta.features.webSearch ? webSearch : false,
+        promptExtend: meta.features.promptExtend ? promptExtend : undefined,
         firstFrame,
         lastFrame,
         images,
@@ -569,10 +667,8 @@ export default function Studio() {
       setBaseUrl(config.baseUrl);
       setModel(config.model);
     } else {
-      setBaseUrl(
-        next === "dashscope" ? "https://dashscope-intl.aliyuncs.com" : "https://ark.cn-beijing.volces.com/api/v3",
-      );
-      setModel(next === "dashscope" ? "wan3.0-video" : "doubao-seedance-2-5-260628");
+      setBaseUrl(PROVIDERS[next].defaultBaseUrl);
+      setModel(PROVIDERS[next].defaultModel);
     }
   }
 
@@ -649,9 +745,9 @@ export default function Studio() {
       setVideos([previous]);
       if (previous.duration === undefined) rememberDuration(previous);
       setPrompt(
-        provider === "dashscope"
-          ? "Extend Video 1 forward. Keep the same lens, pace, and character. "
-          : "Extend @Video1 forward. Keep the same lens, pace, and character. ",
+        provider === "ark"
+          ? "Extend @Video1 forward. Keep the same lens, pace, and character. "
+          : "Extend Video 1 forward. Keep the same lens, pace, and character. ",
       );
     }
     if (kind === "frames") {
@@ -688,7 +784,7 @@ export default function Studio() {
         <div className="brand">
           <div className="eyebrow">{meta.eyebrow}</div>
           <h1 className="wordmark">
-            {meta.word} <span>{meta.version}</span>
+            {meta.word} {displayVersion ? <span>{displayVersion}</span> : null}
           </h1>
         </div>
         <div className="mast-actions">
@@ -730,14 +826,18 @@ export default function Studio() {
                 }
               }}
               placeholder={
-                provider === "dashscope"
-                  ? "Action, camera, light, dialogue, sound. Cite Image 1 / Video 1 / Audio 1 when assets are loaded."
-                  : "Action, camera, light, dialogue, sound. Cite @Image1 / @Video1 / @Audio1 when assets are loaded."
+                provider === "ark"
+                  ? "Action, camera, light, dialogue, sound. Cite @Image1 / @Video1 / @Audio1 when assets are loaded."
+                  : "Action, camera, light, dialogue, sound. Cite Image 1 / Video 1 / Audio 1 when assets are loaded."
               }
             />
             <div className="script-meta">
               <span>{prompt.length} marks</span>
-              <span>Ctrl + Enter launches</span>
+              <span>
+                {provider !== "ark" && /@(image|video|audio|file|link)[\s_-]*\d/i.test(prompt)
+                  ? `${provider === "happywan" ? "HappyWan" : "Wan"} reads Image 1 / Video 1 — @citations get converted`
+                  : "Ctrl + Enter launches"}
+              </span>
             </div>
             <div className="chips">
               {chips.map((chip) => (
@@ -760,7 +860,7 @@ export default function Studio() {
                 <input
                   type="range"
                   min={meta.minDuration}
-                  max={30}
+                  max={meta.maxDuration}
                   value={duration}
                   disabled={durationLocked || autoDuration}
                   onChange={(event) => setDuration(Number(event.target.value))}
@@ -886,7 +986,11 @@ export default function Studio() {
                     </>
                   ) : null}
                 </select>
-                <input value={urlValue} onChange={(event) => setUrlValue(event.target.value)} placeholder="https://… or asset://…" />
+                <input
+                  value={urlValue}
+                  onChange={(event) => setUrlValue(event.target.value)}
+                  placeholder={provider === "ark" ? "https://… or asset://…" : "https://… or oss://…"}
+                />
                 <button className="ghost" type="submit">
                   Load
                 </button>
@@ -1018,7 +1122,7 @@ export default function Studio() {
                   <button className="ghost" type="button" onClick={() => continueTake("extend")}>
                     Extend this
                   </button>
-                  {active.provider !== "dashscope" ? (
+                  {active.provider !== "dashscope" || active.localLastFrame || active.lastFrameUrl ? (
                     <button className="ghost" type="button" onClick={() => continueTake("frames")}>
                       Next from last frame
                     </button>
@@ -1093,6 +1197,7 @@ export default function Studio() {
               <select value={sheetProvider} onChange={(event) => switchSheetProvider(event.target.value as Provider)}>
                 <option value="ark">{PROVIDERS.ark.sheetLabel}</option>
                 <option value="dashscope">{PROVIDERS.dashscope.sheetLabel}</option>
+                <option value="happywan">{PROVIDERS.happywan.sheetLabel}</option>
               </select>
             </label>
             <label>
@@ -1105,11 +1210,43 @@ export default function Studio() {
               />
             </label>
             <label>
-              Base URL
+              <span className="label-row">
+                Base URL
+                {sheetMeta.baseUrlPresets ? (
+                  <span style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                    {sheetMeta.baseUrlPresets.map((preset) => (
+                      <button
+                        key={preset.label}
+                        className="ghost"
+                        type="button"
+                        onClick={() => setBaseUrl(preset.value)}
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </span>
+                ) : null}
+              </span>
               <input value={baseUrl} onChange={(event) => setBaseUrl(event.target.value)} />
             </label>
             <label>
-              Model
+              <span className="label-row">
+                Model
+                {sheetMeta.modelPresets ? (
+                  <span style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                    {sheetMeta.modelPresets.map((preset) => (
+                      <button
+                        key={preset}
+                        className="ghost"
+                        type="button"
+                        onClick={() => setModel(preset)}
+                      >
+                        {preset}
+                      </button>
+                    ))}
+                  </span>
+                ) : null}
+              </span>
               <input value={model} onChange={(event) => setModel(event.target.value)} />
             </label>
             <label>
