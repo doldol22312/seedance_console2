@@ -22,7 +22,6 @@ const MODES: {
   hint: string;
   wanHint: string;
   happywanHint: string;
-  heading: string;
 }[] = [
   {
     id: "script",
@@ -31,7 +30,6 @@ const MODES: {
     hint: "Write a shot like a scene: action, camera, light, sound, and the last beat. Seedance 2.5 will hold a single take up to 30 seconds.",
     wanHint: "Write a shot like a scene: action, camera, light, sound, and the last beat. Wan 3.0 holds a single take up to 30 seconds at 30fps.",
     happywanHint: "Write a shot like a scene: action, camera, light, sound, and the last beat. HappyWan holds a single take up to 45 seconds at 24fps.",
-    heading: "INT. OPEN STAGE — NIGHT",
   },
   {
     id: "frames",
@@ -40,7 +38,6 @@ const MODES: {
     hint: "Lock the opening image, optionally the closing image. Ratio follows the first frame. Cite nothing — the stills are the picture.",
     wanHint: "Lock the opening image, optionally the closing image. Wan 3.0 animates between the two stills; ratio stays adaptive.",
     happywanHint: "Lock the opening still, closing still, or both. HappyWan animates to match; ratio stays adaptive.",
-    heading: "INT. GATE — CONTINUOUS",
   },
   {
     id: "refs",
@@ -49,7 +46,6 @@ const MODES: {
     hint: "Up to 30 images, 10 videos, 10 audio files. Call them @Image1, @Video1, @Audio1 in the prompt so each asset has a job.",
     wanHint: "Up to 10 images, 5 videos (≤15s), 5 audio clips, plus one file or web link. Call them Image 1, Video 1, Audio 1 in the prompt.",
     happywanHint: "Up to 50 images, 10 videos (≤45s), and 10 audio clips (≤45s) — 70 assets max. Call them Image 1, Video 1, Audio 1 in the prompt.",
-    heading: "INT. REFERENCE BAY — NIGHT",
   },
   {
     id: "edit",
@@ -58,7 +54,6 @@ const MODES: {
     hint: "Put the source in @Video1. Use replace / remove / add / modify. Duration and ratio stay locked to the original take.",
     wanHint: "Wan 3.0 has no dedicated edit call — the source rides along as Video 1 reference. Input plus output must stay under 30 seconds.",
     happywanHint: "Put the source in Video 1 (optional images/audio). HappyWan pins edit mode; duration and ratio stay locked to the source.",
-    heading: "INT. CUTTING ROOM — NIGHT",
   },
   {
     id: "extend",
@@ -67,85 +62,10 @@ const MODES: {
     hint: "Source clip as @Video1. Say whether to extend forward or back, then describe what happens next. Ratio stays adaptive.",
     wanHint: "Source clip as Video 1 reference. Describe what happens next. Input plus output must stay under 30 seconds.",
     happywanHint: "Source clip as Video 1. Say whether to extend forward, backward, or both, then describe what happens next. Ratio stays adaptive.",
-    heading: "EXT. CONTINUATION — DAY",
   },
 ];
 
 const RATIOS: Ratio[] = ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9", "adaptive"];
-const PROMPT_CHIPS: Record<StudioMode, string[]> = {
-  script: [
-    "Slow dolly in, tungsten practicals, rain on glass, no jump cuts.",
-    "The woman looks at camera and says: “Hold the gate.”",
-    "Wide night street, neon reflection, 24fps cinematic grain.",
-  ],
-  frames: [
-    "Animate the first frame; land exactly on the last frame.",
-    "Keep identity locked; only the weather and light change.",
-  ],
-  refs: [
-    "@Image1 is the hero. @Video1 is the camera language. @Audio1 is the score.",
-    "Do not invent a new face. Wardrobe stays on @Image2.",
-  ],
-  edit: [
-    "Replace the sky in @Video1 with a storm, keep the walk cycle.",
-    "Remove the passerby on the left of @Video1. Do not retime the shot.",
-  ],
-  extend: [
-    "Extend @Video1 forward: she opens the door and steps into the gallery.",
-    "Continue @Video1 for eight more seconds, same lens and pace.",
-  ],
-};
-
-const WAN_CHIPS: Record<StudioMode, string[]> = {
-  script: [
-    "A kitten running on a moonlit rooftop, neon city below, smooth camera movement.",
-    "Product film: smart glasses emerge from darkness, macro detail, minimalist motion graphics.",
-    "The street chef tosses noodles in a wok; flames, steam, night market glow.",
-  ],
-  frames: [
-    "Animate the first frame; land exactly on the last frame.",
-    "She turns from a smile to laughter, camera slowly pushing in, light shifting cool to warm.",
-  ],
-  refs: [
-    "Image 1 holds Image 3 and plays the song from Audio 1 on the chair in Image 4.",
-    "Video 1 walks past Image 1 and says: “That sounds beautiful, can you sing it again?”",
-    "Seamlessly replace the character in Video 1 with Image 1, keeping Video 1's framing, poses, expressions, and timing; leave everything else unchanged.",
-    "Read the deck in File 1, then cut a launch film for the product it describes.",
-  ],
-  edit: [
-    "Retime Video 1 into slow motion; keep identity, wardrobe, and background locked.",
-    "Keep everything in Video 1 but replace the sky with a storm. Do not retime.",
-  ],
-  extend: [
-    "Extend Video 1 forward: she opens the door and steps into the gallery.",
-    "Continue Video 1 for eight more seconds, same lens and pace.",
-  ],
-};
-
-const HAPPYWAN_CHIPS: Record<StudioMode, string[]> = {
-  script: [
-    "A kitten runs across a rooftop in the moonlight, city neon lights flickering in the distance, smooth tracking shot.",
-    "Long single-take walk through a rainy night market, handheld 35mm, natural dialogue and ambient sound.",
-    "Macro product film emerging from velvet darkness, dramatic rim lighting, 24fps cinematic grain.",
-  ],
-  frames: [
-    "Animate the first frame; land seamlessly on the last frame.",
-    "Slow push-in as the light shifts from cool dawn to warm gold.",
-  ],
-  refs: [
-    "Video 1 holds Image 3 and plays the song from Audio 1 on the chair in Image 4.",
-    "Image 1 walks past Video 1 and says: “That sounds wonderful, could you sing it again?”",
-    "Replace the subject in Video 1 with Image 1 while keeping framing, motion, and timing locked.",
-  ],
-  edit: [
-    "Transform the entire scene in Video 1 into stop-motion clay animation.",
-    "Replace the sky in Video 1 with an approaching storm; keep the actor and camera motion locked.",
-  ],
-  extend: [
-    "Extend Video 1 after its end: she opens the door and steps into the sunlit courtyard.",
-    "Extend Video 1 backward to show how the character arrived at the table.",
-  ],
-};
 
 const PROVIDERS: Record<
   Provider,
@@ -379,12 +299,6 @@ export default function Studio() {
           ? refAssetCount > 0
           : videos.length > 0;
   const needsPrompt = provider === "ark" || !hasMedia;
-  const chips =
-    provider === "happywan"
-      ? HAPPYWAN_CHIPS[mode]
-      : provider === "dashscope"
-        ? WAN_CHIPS[mode]
-        : PROMPT_CHIPS[mode];
   const hint =
     provider === "happywan"
       ? modeMeta.happywanHint
@@ -815,7 +729,6 @@ export default function Studio() {
 
         <section className="desk">
           <div className="script">
-            <div className="scene-head">{modeMeta.heading}</div>
             <textarea
               value={prompt}
               onChange={(event) => setPrompt(event.target.value)}
@@ -831,26 +744,13 @@ export default function Studio() {
                   : "Action, camera, light, dialogue, sound. Cite Image 1 / Video 1 / Audio 1 when assets are loaded."
               }
             />
-            <div className="script-meta">
-              <span>{prompt.length} marks</span>
-              <span>
-                {provider !== "ark" && /@(image|video|audio|file|link)[\s_-]*\d/i.test(prompt)
-                  ? `${provider === "happywan" ? "HappyWan" : "Wan"} reads Image 1 / Video 1 — @citations get converted`
-                  : "Ctrl + Enter launches"}
-              </span>
-            </div>
-            <div className="chips">
-              {chips.map((chip) => (
-                <button key={chip} className="chip" type="button" onClick={() => setPrompt((current) => (current ? `${current}\n${chip}` : chip))}>
-                  {chip}
-                </button>
-              ))}
-              {citations.length ? (
+            {citations.length ? (
+              <div className="chips">
                 <button className="chip" type="button" onClick={() => setPrompt((current) => `${current} ${citations.join(" ")}`.trim())}>
                   Insert {citations.join(" ")}
                 </button>
-              ) : null}
-            </div>
+              </div>
+            ) : null}
           </div>
 
           <div className="controls">
