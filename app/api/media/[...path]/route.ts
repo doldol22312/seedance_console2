@@ -1,6 +1,5 @@
 import fs from "node:fs";
 import path from "node:path";
-import { Readable } from "node:stream";
 import { NextResponse } from "next/server";
 import { UPLOADS_DIR } from "@/lib/paths";
 import { findOutputFile } from "@/lib/media";
@@ -35,10 +34,69 @@ function contentType(filePath: string) {
   return MIME[path.extname(filePath).toLowerCase()] || "application/octet-stream";
 }
 
-function streamBody(filePath: string, range?: { start: number; end: number }) {
-  return Readable.toWeb(
-    fs.createReadStream(filePath, range),
-  ) as unknown as ReadableStream<Uint8Array>;
+function streamBody(
+  filePath: string,
+  range?: { start: number; end: number },
+  signal?: AbortSignal,
+) {
+  const fileStream = fs.createReadStream(
+    filePath,
+    range ? { ...range, highWaterMark: 256 * 1024 } : { highWaterMark: 256 * 1024 },
+  );
+  let closed = false;
+
+  const stop = () => {
+    closed = true;
+    if (!fileStream.destroyed) fileStream.destroy();
+  };
+
+  if (signal) {
+    if (signal.aborted) stop();
+    else signal.addEventListener("abort", stop, { once: true });
+  }
+
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      fileStream.on("data", (chunk: Buffer | string) => {
+        if (closed) return;
+        try {
+          const bytes = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
+          controller.enqueue(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength));
+          if (controller.desiredSize !== null && controller.desiredSize <= 0) {
+            fileStream.pause();
+          }
+        } catch {
+          stop();
+        }
+      });
+      fileStream.on("end", () => {
+        if (closed) return;
+        closed = true;
+        try {
+          controller.close();
+        } catch {
+          // Already closed by client abort.
+        }
+      });
+      fileStream.on("error", (err) => {
+        if (closed) return;
+        closed = true;
+        try {
+          controller.error(err);
+        } catch {
+          // Already closed by client abort.
+        }
+      });
+    },
+    pull() {
+      if (!closed && fileStream.isPaused()) {
+        fileStream.resume();
+      }
+    },
+    cancel() {
+      stop();
+    },
+  });
 }
 
 // Single-range parsing (bytes=a-b, bytes=a-, bytes=-n). Multi-range requests
@@ -80,7 +138,7 @@ export async function GET(request: Request, context: { params: Promise<{ path: s
 
   if (range) {
     const length = range.end - range.start + 1;
-    return new NextResponse(streamBody(filePath, range), {
+    return new NextResponse(streamBody(filePath, range, request.signal), {
       status: 206,
       headers: {
         "Content-Type": contentType(filePath),
@@ -92,7 +150,7 @@ export async function GET(request: Request, context: { params: Promise<{ path: s
     });
   }
 
-  return new NextResponse(streamBody(filePath), {
+  return new NextResponse(streamBody(filePath, undefined, request.signal), {
     status: 200,
     headers: {
       "Content-Type": contentType(filePath),

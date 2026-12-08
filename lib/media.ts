@@ -135,16 +135,22 @@ function runFfmpeg(args: string[]) {
   });
 }
 
-// One-time probe: does this machine's ffmpeg have a working NVIDIA AV1 encoder?
-const nvencAv1 = new Promise<boolean>((resolve) => {
-  const child = spawn(
-    "ffmpeg",
-    ["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "color=black:s=256x256:d=0.2", "-c:v", "av1_nvenc", "-f", "null", "-"],
-    { windowsHide: true },
-  );
-  child.on("error", () => resolve(false));
-  child.on("close", (code) => resolve(code === 0));
-});
+// Lazy one-time probe: only spawned if the user actually exports WebM.
+let nvencAv1Promise: Promise<boolean> | null = null;
+function hasNvencAv1() {
+  if (!nvencAv1Promise) {
+    nvencAv1Promise = new Promise<boolean>((resolve) => {
+      const child = spawn(
+        "ffmpeg",
+        ["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "color=black:s=256x256:d=0.2", "-c:v", "av1_nvenc", "-f", "null", "-"],
+        { windowsHide: true },
+      );
+      child.on("error", () => resolve(false));
+      child.on("close", (code) => resolve(code === 0));
+    });
+  }
+  return nvencAv1Promise;
+}
 
 const CPU_VIDEO = [
   "-c:v",
@@ -162,7 +168,7 @@ const CPU_VIDEO = [
 ];
 
 async function encodeWebm(source: string, temp: string) {
-  const gpu = await nvencAv1;
+  const gpu = await hasNvencAv1();
   const audio = ["-c:a", "libopus", "-b:a", "128k", "-f", "webm"];
   if (gpu) {
     try {

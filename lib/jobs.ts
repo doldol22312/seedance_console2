@@ -38,7 +38,18 @@ export function patchJob(id: string, patch: Partial<Job>): Job | undefined {
   const jobs = readAll();
   const index = jobs.findIndex((item) => item.id === id || item.arkId === id);
   if (index < 0) return undefined;
-  jobs[index] = { ...jobs[index], ...patch, updatedAt: Date.now() };
+  const current = jobs[index];
+  let changed = false;
+  for (const key of Object.keys(patch) as (keyof Job)[]) {
+    const nextVal = patch[key];
+    const prevVal = current[key];
+    if (nextVal !== prevVal && JSON.stringify(nextVal) !== JSON.stringify(prevVal)) {
+      changed = true;
+      break;
+    }
+  }
+  if (!changed) return current;
+  jobs[index] = { ...current, ...patch, updatedAt: Date.now() };
   writeAll(jobs);
   return jobs[index];
 }
