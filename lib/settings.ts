@@ -55,68 +55,41 @@ function envConfig(provider: Provider): Partial<ProviderConfig> {
   };
 }
 
-function readRaw(): { legacy: Partial<ProviderConfig>; file: SettingsFile } {
+function readFile(): SettingsFile {
   try {
-    if (!fs.existsSync(SETTINGS_FILE)) return { legacy: {}, file: {} };
-    const parsed = JSON.parse(fs.readFileSync(SETTINGS_FILE, "utf8")) as Record<string, unknown>;
-    if (parsed.providers && typeof parsed.providers === "object") {
-      return { legacy: {}, file: parsed as SettingsFile };
-    }
-    // Legacy flat format (single provider).
-    return {
-      legacy: parsed as Partial<ProviderConfig>,
-      file: {},
-    };
+    if (!fs.existsSync(SETTINGS_FILE)) return {};
+    return JSON.parse(fs.readFileSync(SETTINGS_FILE, "utf8")) as SettingsFile;
   } catch {
-    return { legacy: {}, file: {} };
+    return {};
   }
 }
 
-function legacyProvider(legacy: Partial<ProviderConfig>): Provider {
-  const base = (legacy.baseUrl || "").toLowerCase();
-  if (base.includes("dashscope") || base.includes("aliyuncs") || base.includes("maas")) {
-    return "dashscope";
-  }
-  return "ark";
-}
-
-function resolveProviderConfig(provider: Provider): ProviderConfig {
-  const { legacy, file } = readRaw();
-  const stored = (file.providers || {})[provider] || {};
-  const legacyOwner = legacyProvider(legacy);
-  const inherited = legacyOwner === provider ? legacy : {};
+export function getProviderConfig(provider: Provider): ProviderConfig {
+  const file = readFile();
+  const stored = file.providers?.[provider] || {};
   const env = envConfig(provider);
   const defaults = PROVIDER_DEFAULTS[provider];
-
   return {
-    apiKey: (stored.apiKey ?? inherited.apiKey ?? env.apiKey ?? "").trim(),
-    baseUrl: (stored.baseUrl || inherited.baseUrl || env.baseUrl || defaults.baseUrl).replace(/\/$/, ""),
-    model: (stored.model || inherited.model || env.model || defaults.model).trim(),
+    apiKey: (stored.apiKey ?? env.apiKey ?? "").trim(),
+    baseUrl: (stored.baseUrl || env.baseUrl || defaults.baseUrl).replace(/\/$/, ""),
+    model: (stored.model || env.model || defaults.model).trim(),
   };
 }
 
 function readProvider(): Provider {
-  const { legacy, file } = readRaw();
+  const file = readFile();
   if (isProvider(file.provider)) return file.provider;
-  const envProvider = process.env.PROVIDER;
-  if (isProvider(envProvider)) return envProvider;
-  if (Object.keys(legacy).length) return legacyProvider(legacy);
+  if (isProvider(process.env.PROVIDER)) return process.env.PROVIDER;
   return "ark";
 }
 
 export function getSettings(): Settings {
   const provider = readProvider();
-  return { provider, ...resolveProviderConfig(provider) };
+  return { provider, ...getProviderConfig(provider) };
 }
 
-export function getProviderConfig(provider: Provider): ProviderConfig {
-  return resolveProviderConfig(provider);
-}
-
-// Where finished MP4 archives and WebM exports are written. Defaults to data/outputs.
 export function getOutputsDir(): string {
-  const { file } = readRaw();
-  const raw = (file.outputsDir || "").trim();
+  const raw = (readFile().outputsDir || "").trim();
   return raw ? path.resolve(raw) : OUTPUTS_DIR;
 }
 
@@ -151,28 +124,14 @@ export function saveSettings(next: {
   outputsDir?: string;
 }) {
   ensureDataDirs();
-  const currentProvider = readProvider();
-  const provider = isProvider(next.provider) ? next.provider : currentProvider;
-  const currentFile = readRaw().file;
-
-  // Start from what is already on disk for both providers.
-  const { legacy, file } = readRaw();
-  const legacyOwner = legacyProvider(legacy);
+  const file = readFile();
+  const provider = isProvider(next.provider) ? next.provider : readProvider();
   const slots: Record<Provider, ProviderConfig> = {
-    ark: resolveProviderConfig("ark"),
-    dashscope: resolveProviderConfig("dashscope"),
-    happywan: resolveProviderConfig("happywan"),
+    ark: getProviderConfig("ark"),
+    dashscope: getProviderConfig("dashscope"),
+    happywan: getProviderConfig("happywan"),
   };
-  // One-time migration of a legacy flat file into its provider slot.
-  if (Object.keys(legacy).length && legacyOwner) {
-    slots[legacyOwner] = {
-      apiKey: (legacy.apiKey || slots[legacyOwner].apiKey).trim(),
-      baseUrl: (legacy.baseUrl || slots[legacyOwner].baseUrl).replace(/\/$/, ""),
-      model: (legacy.model || slots[legacyOwner].model).trim(),
-    };
-  }
 
-  // Apply the submitted values to the slot being saved.
   const target = slots[provider];
   if (next.apiKey !== undefined && next.apiKey.trim()) target.apiKey = next.apiKey.trim();
   if (next.baseUrl) target.baseUrl = next.baseUrl.trim().replace(/\/$/, "");
@@ -187,11 +146,10 @@ export function saveSettings(next: {
         ? next.outputsDir.trim()
           ? path.resolve(next.outputsDir.trim())
           : ""
-        : currentFile.outputsDir || "",
+        : file.outputsDir || "",
     providers: slots,
   };
   fs.writeFileSync(SETTINGS_FILE, JSON.stringify(payload, null, 2));
 
-  const settings: Settings = { provider, ...slots[provider] };
-  return toPublicSettings(settings);
+  return toPublicSettings({ provider, ...slots[provider] });
 }

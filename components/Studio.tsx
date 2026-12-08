@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { FormEvent, memo, RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   GenerateRequest,
   Job,
@@ -17,64 +17,55 @@ import { estimatePrice, formatPriceRange } from "@/lib/pricing";
 
 const MODES: {
   id: StudioMode;
-  title: string;
-  line: string;
+  label: string;
   hint: string;
   wanHint: string;
   happywanHint: string;
 }[] = [
   {
     id: "script",
-    title: "SCRIPT",
-    line: "Text to video",
-    hint: "Write a shot like a scene: action, camera, light, sound, and the last beat. Seedance 2.5 will hold a single take up to 30 seconds.",
-    wanHint: "Write a shot like a scene: action, camera, light, sound, and the last beat. Wan 3.0 holds a single take up to 30 seconds at 30fps.",
-    happywanHint: "Write a shot like a scene: action, camera, light, sound, and the last beat. HappyWan holds a single take up to 45 seconds at 24fps.",
+    label: "Text",
+    hint: "Describe the scene, motion, camera, and sound. Up to 30s.",
+    wanHint: "Describe the scene, motion, camera, and sound. Up to 30s.",
+    happywanHint: "Describe the scene, motion, camera, and sound. Up to 45s.",
   },
   {
     id: "frames",
-    title: "FRAMES",
-    line: "First / last still",
-    hint: "Lock the opening image, optionally the closing image. Ratio follows the first frame. Cite nothing — the stills are the picture.",
-    wanHint: "Lock the opening image, optionally the closing image. Wan 3.0 animates between the two stills; ratio stays adaptive.",
-    happywanHint: "Lock the opening still, closing still, or both. HappyWan animates to match; ratio stays adaptive.",
+    label: "Frames",
+    hint: "Set a first frame and optional last frame.",
+    wanHint: "Animate between a first frame and optional last frame.",
+    happywanHint: "Set a first frame, last frame, or both.",
   },
   {
     id: "refs",
-    title: "REFS",
-    line: "Multimodal cues",
-    hint: "Up to 30 images, 10 videos, 10 audio files. Call them @Image1, @Video1, @Audio1 in the prompt so each asset has a job.",
-    wanHint: "Up to 10 images, 5 videos (≤15s), 5 audio clips, plus one file or web link. Call them Image 1, Video 1, Audio 1 in the prompt.",
-    happywanHint: "Up to 50 images, 10 videos (≤45s), and 10 audio clips (≤45s) — 70 assets max. Call them Image 1, Video 1, Audio 1 in the prompt.",
+    label: "Refs",
+    hint: "Attach images, videos, or audio and reference them as @Image1, @Video1, @Audio1.",
+    wanHint: "Attach images, videos, audio, a file, or link and cite them as Image 1, Video 1, Audio 1.",
+    happywanHint: "Attach images, videos, or audio and reference them as Image 1, Video 1, Audio 1.",
   },
   {
     id: "edit",
-    title: "CUT",
-    line: "Edit a clip",
-    hint: "Put the source in @Video1. Use replace / remove / add / modify. Duration and ratio stay locked to the original take.",
-    wanHint: "Wan 3.0 has no dedicated edit call — the source rides along as Video 1 reference. Input plus output must stay under 30 seconds.",
-    happywanHint: "Put the source in Video 1 (optional images/audio). HappyWan pins edit mode; duration and ratio stay locked to the source.",
+    label: "Edit",
+    hint: "Load a source clip as @Video1 and describe what to change.",
+    wanHint: "Load a source clip as Video 1 and describe what to change.",
+    happywanHint: "Load a source clip as Video 1 and describe what to change.",
   },
   {
     id: "extend",
-    title: "EXTEND",
-    line: "Continue the take",
-    hint: "Source clip as @Video1. Say whether to extend forward or back, then describe what happens next. Ratio stays adaptive.",
-    wanHint: "Source clip as Video 1 reference. Describe what happens next. Input plus output must stay under 30 seconds.",
-    happywanHint: "Source clip as Video 1. Say whether to extend forward, backward, or both, then describe what happens next. Ratio stays adaptive.",
+    label: "Extend",
+    hint: "Load a clip as @Video1 and describe how it continues.",
+    wanHint: "Load a clip as Video 1 and describe how it continues.",
+    happywanHint: "Load a clip as Video 1 and describe how it continues.",
   },
 ];
 
 const RATIOS: Ratio[] = ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9", "adaptive"];
+const PROVIDER_ORDER: Provider[] = ["ark", "dashscope", "happywan"];
 
 const PROVIDERS: Record<
   Provider,
   {
     label: string;
-    sheetLabel: string;
-    eyebrow: string;
-    word: string;
-    version: string;
     ratios: Ratio[];
     minDuration: number;
     maxDuration: number;
@@ -91,11 +82,7 @@ const PROVIDERS: Record<
   }
 > = {
   ark: {
-    label: "Volcano Ark · Seedance 2.5",
-    sheetLabel: "Volcano Ark — Seedance 2.5",
-    eyebrow: "Volcano Engine Ark · Doubao",
-    word: "SEEDANCE",
-    version: "2.5",
+    label: "Seedance",
     ratios: RATIOS,
     minDuration: 4,
     maxDuration: 30,
@@ -106,15 +93,10 @@ const PROVIDERS: Record<
     defaultModel: "doubao-seedance-2-5-260628",
     features: { outputFormat: true, returnLastFrame: true, webSearch: true, promptExtend: false },
     keyPlaceholder: "ARK_API_KEY",
-    sheetCopy:
-      "Create an API key in Volcano Engine Ark, then paste it here. The key stays on this machine in data/settings.json.",
+    sheetCopy: "Volcano Engine Ark API key. Stored locally in data/settings.json.",
   },
   dashscope: {
-    label: "Alibaba DashScope · Wan 3.0",
-    sheetLabel: "Alibaba DashScope — Wan 3.0",
-    eyebrow: "Alibaba Model Studio · DashScope",
-    word: "WAN",
-    version: "3.0",
+    label: "Wan",
     ratios: ["16:9", "9:16", "1:1", "4:3", "3:4", "adaptive"],
     minDuration: 2,
     maxDuration: 30,
@@ -130,15 +112,10 @@ const PROVIDERS: Record<
     modelPresets: ["wan3.0-video", "wan3.0-video-prime"],
     features: { outputFormat: false, returnLastFrame: false, webSearch: false, promptExtend: true },
     keyPlaceholder: "DASHSCOPE_API_KEY",
-    sheetCopy:
-      "Create an API key in Alibaba Cloud Model Studio, then paste it here. Key, host, and model must belong to the same region. The key stays on this machine in data/settings.json.",
+    sheetCopy: "Alibaba Model Studio key. Key, host, and model must belong to the same region.",
   },
   happywan: {
-    label: "Alibaba / QwenCloud · HappyWan",
-    sheetLabel: "Alibaba / QwenCloud — HappyWan",
-    eyebrow: "Alibaba Model Studio · QwenCloud",
-    word: "HAPPYWAN",
-    version: "",
+    label: "HappyWan",
     ratios: RATIOS,
     minDuration: 2,
     maxDuration: 45,
@@ -155,12 +132,12 @@ const PROVIDERS: Record<
     modelPresets: ["happywan", "happywan-prime"],
     features: { outputFormat: true, returnLastFrame: true, webSearch: false, promptExtend: false },
     keyPlaceholder: "DASHSCOPE_API_KEY",
-    sheetCopy:
-      "Paste an Alibaba Cloud Model Studio key (Global: dashscope-intl.aliyuncs.com, China: dashscope.aliyuncs.com) or QwenCloud key (ap-southeast-1.maas.qwencloudapi.com). Key, host, and model must belong to the same region.",
+    sheetCopy: "Alibaba Model Studio (Global / China) or QwenCloud key. Stored locally in data/settings.json.",
   },
 };
 
-const TAKES_PER_PAGE = 20;
+const TAKES_PER_PAGE = 12;
+type FilterKind = "all" | "active" | "succeeded";
 
 function liveStatuses(status: Job["status"]) {
   return status === "queued" || status === "running" || status === "unknown";
@@ -170,8 +147,40 @@ function videoSrc(job?: Job | null) {
   return job?.localVideo || job?.videoUrl;
 }
 
-// Read a clip's duration so video-input billing (input + output, 4s floor) can
-// be quoted. Resolves undefined if metadata never loads.
+function formatClock(ts: number) {
+  return new Date(ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
+function sameJobData(a: Job, b: Job) {
+  return (
+    a.status === b.status &&
+    a.videoUrl === b.videoUrl &&
+    a.localVideo === b.localVideo &&
+    a.lastFrameUrl === b.lastFrameUrl &&
+    a.localLastFrame === b.localLastFrame &&
+    a.error === b.error &&
+    a.model === b.model
+  );
+}
+
+const ElapsedTimer = memo(function ElapsedTimer({ createdAt }: { createdAt: number }) {
+  const [sec, setSec] = useState(() => Math.max(0, Math.floor((Date.now() - createdAt) / 1000)));
+  useEffect(() => {
+    setSec(Math.max(0, Math.floor((Date.now() - createdAt) / 1000)));
+    const id = window.setInterval(() => {
+      setSec(Math.max(0, Math.floor((Date.now() - createdAt) / 1000)));
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [createdAt]);
+  const mins = Math.floor(sec / 60);
+  const rem = sec % 60;
+  return (
+    <>
+      {mins}:{String(rem).padStart(2, "0")}
+    </>
+  );
+});
+
 function probeVideoDuration(src: string, timeoutMs = 12_000): Promise<number | undefined> {
   return new Promise((resolve) => {
     const video = document.createElement("video");
@@ -203,7 +212,7 @@ async function readJson<T>(response: Response): Promise<T> {
   return data as T;
 }
 
-function AssetCard({
+const AssetRow = memo(function AssetRow({
   item,
   citation,
   onRemove,
@@ -216,27 +225,248 @@ function AssetCard({
   return (
     <div className="asset">
       {item.kind === "image" && preview ? (
-        <img src={preview} alt="" />
-      ) : item.kind === "video" && preview ? (
-        <video src={preview} muted />
+        <img src={preview} alt="" loading="lazy" decoding="async" />
       ) : (
-        <div />
+        <div className="asset-placeholder">{item.kind}</div>
       )}
-      <div className="meta">
+      <div className="asset-meta">
         <b>{item.name}</b>
         <small>
-          {citation} · {item.kind}
+          {citation}
+          {item.duration ? ` · ${Math.round(item.duration)}s` : ""}
         </small>
       </div>
-      <button className="ghost" type="button" onClick={onRemove}>
-        Pull
+      <button className="btn-subtle" type="button" onClick={onRemove} aria-label="Remove">
+        ×
       </button>
     </div>
   );
-}
+});
+
+const PreviewPanel = memo(function PreviewPanel({
+  active,
+  webmBusy,
+  playerRef,
+  onCancel,
+  onWebm,
+  onExtend,
+  onLastFrame,
+  onReusePrompt,
+}: {
+  active?: Job;
+  webmBusy: boolean;
+  playerRef: RefObject<HTMLVideoElement | null>;
+  onCancel: () => void;
+  onWebm: (job: Job) => void;
+  onExtend: () => void;
+  onLastFrame: () => void;
+  onReusePrompt: (text: string) => void;
+}) {
+  const src = videoSrc(active);
+  const isGenerating = Boolean(active && liveStatuses(active.status) && !src);
+
+  return (
+    <section className="panel">
+      <div className="stage">
+        {isGenerating && active ? (
+          <div className="stage-loading">
+            <div className="spinner" />
+            <div className="loading-text">
+              Generating · <ElapsedTimer createdAt={active.createdAt} />
+            </div>
+          </div>
+        ) : src ? (
+          <video key={active?.id} ref={playerRef} src={src} controls preload="metadata" playsInline />
+        ) : (
+          <div className="stage-empty">
+            <span>Your generated video will appear here</span>
+          </div>
+        )}
+      </div>
+
+      {active ? (
+        <div className="preview-meta">
+          <div className="preview-head">
+            <span className="status-line">
+              <i className={`dot ${active.status}`} />
+              {active.status}
+            </span>
+            <span className="meta-sub">
+              {[
+                active.model,
+                active.params.resolution,
+                active.params.duration > 0 ? `${active.params.duration}s` : "auto",
+                formatClock(active.createdAt),
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </span>
+          </div>
+
+          <p className="preview-prompt">{active.prompt}</p>
+          {active.error ? <p className="preview-error">{active.error}</p> : null}
+
+          <div className="actions">
+            {liveStatuses(active.status) ? (
+              <button className="btn btn-danger" type="button" onClick={onCancel}>
+                Cancel
+              </button>
+            ) : null}
+            {active.status === "succeeded" ? (
+              <>
+                <a className="btn btn-primary" href={src} download>
+                  Download
+                </a>
+                {active.localVideo ? (
+                  <button
+                    className="btn"
+                    type="button"
+                    disabled={webmBusy}
+                    onClick={() => onWebm(active)}
+                  >
+                    {webmBusy ? "Encoding…" : "WebM"}
+                  </button>
+                ) : null}
+                <button className="btn" type="button" onClick={onExtend}>
+                  Extend
+                </button>
+                {active.provider !== "dashscope" || active.localLastFrame || active.lastFrameUrl ? (
+                  <button className="btn" type="button" onClick={onLastFrame}>
+                    From last frame
+                  </button>
+                ) : null}
+              </>
+            ) : null}
+            <button className="btn" type="button" onClick={() => onReusePrompt(active.prompt)}>
+              Reuse prompt
+            </button>
+          </div>
+        </div>
+      ) : null}
+    </section>
+  );
+});
+
+const HistorySection = memo(function HistorySection({
+  jobs,
+  activeId,
+  onSelect,
+}: {
+  jobs: Job[];
+  activeId?: string;
+  onSelect: (job: Job) => void;
+}) {
+  const [filter, setFilter] = useState<FilterKind>("all");
+  const [page, setPage] = useState(0);
+
+  const filteredJobs = useMemo(() => {
+    if (filter === "active") return jobs.filter((j) => liveStatuses(j.status));
+    if (filter === "succeeded") return jobs.filter((j) => j.status === "succeeded");
+    return jobs;
+  }, [jobs, filter]);
+
+  const pageCount = Math.max(1, Math.ceil(filteredJobs.length / TAKES_PER_PAGE));
+  const safePage = Math.min(Math.max(0, page), pageCount - 1);
+  const pageJobs = useMemo(
+    () => filteredJobs.slice(safePage * TAKES_PER_PAGE, (safePage + 1) * TAKES_PER_PAGE),
+    [filteredJobs, safePage],
+  );
+
+  return (
+    <section className="history">
+      <div className="history-head">
+        <div className="history-left">
+          <h2>History</h2>
+          <div className="segmented" role="tablist" aria-label="Filter">
+            {(
+              [
+                { id: "all", label: "All" },
+                { id: "succeeded", label: "Done" },
+                { id: "active", label: "Running" },
+              ] as { id: FilterKind; label: string }[]
+            ).map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                role="tab"
+                aria-selected={filter === item.id}
+                className={`seg-btn ${filter === item.id ? "active" : ""}`}
+                onClick={() => {
+                  setFilter(item.id);
+                  setPage(0);
+                }}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {pageCount > 1 ? (
+          <div className="pager">
+            <button
+              className="btn-subtle"
+              type="button"
+              disabled={safePage === 0}
+              onClick={() => setPage(safePage - 1)}
+            >
+              Prev
+            </button>
+            <span>
+              {safePage + 1} / {pageCount}
+            </span>
+            <button
+              className="btn-subtle"
+              type="button"
+              disabled={safePage >= pageCount - 1}
+              onClick={() => setPage(safePage + 1)}
+            >
+              Next
+            </button>
+          </div>
+        ) : null}
+      </div>
+
+      <div className="history-grid">
+        {pageJobs.length ? (
+          pageJobs.map((job) => {
+            const thumb = job.localLastFrame || job.lastFrameUrl;
+            return (
+              <button
+                key={job.id}
+                type="button"
+                className={`card ${job.id === activeId ? "active" : ""}`}
+                onClick={() => onSelect(job)}
+              >
+                {thumb ? (
+                  <img className="card-thumb" src={thumb} alt="" loading="lazy" decoding="async" />
+                ) : null}
+                <div className="card-top">
+                  <span className="status-line">
+                    <i className={`dot ${job.status}`} />
+                    {job.status}
+                  </span>
+                  <span>{formatClock(job.createdAt)}</span>
+                </div>
+                <div className="card-title">{job.prompt}</div>
+                <div className="card-foot">
+                  <span>{job.model || job.provider}</span>
+                  <span>
+                    {job.params.duration > 0 ? `${job.params.duration}s` : "auto"} · {job.params.resolution}
+                  </span>
+                </div>
+              </button>
+            );
+          })
+        ) : (
+          <p className="hint-line">No generations yet.</p>
+        )}
+      </div>
+    </section>
+  );
+});
 
 export default function Studio() {
-  const [now, setNow] = useState(() => new Date());
   const [mode, setMode] = useState<StudioMode>("script");
   const [prompt, setPrompt] = useState("");
   const [duration, setDuration] = useState(8);
@@ -260,7 +490,6 @@ export default function Studio() {
   const [urlValue, setUrlValue] = useState("");
   const [jobs, setJobs] = useState<Job[]>([]);
   const [activeId, setActiveId] = useState<string>();
-  const [stripPage, setStripPage] = useState(0);
   const [settings, setSettings] = useState<PublicSettings>();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [apiKey, setApiKey] = useState("");
@@ -270,6 +499,7 @@ export default function Studio() {
   const [outputsDir, setOutputsDir] = useState("");
   const [busy, setBusy] = useState(false);
   const [webmBusy, setWebmBusy] = useState(false);
+  const [switching, setSwitching] = useState(false);
   const [error, setError] = useState("");
   const [hot, setHot] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -277,27 +507,32 @@ export default function Studio() {
 
   const provider: Provider = settings?.provider || "ark";
   const meta = PROVIDERS[provider];
-  const active = jobs.find((job) => job.id === activeId) || jobs[0];
-  const pendingKey = jobs
-    .filter((job) => liveStatuses(job.status))
-    .map((job) => job.arkId)
-    .join(",");
-  const recording = Boolean(pendingKey);
+  const active = useMemo(() => jobs.find((job) => job.id === activeId) || jobs[0], [jobs, activeId]);
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  const providerRef = useRef(provider);
+  providerRef.current = provider;
+
+  const pendingKey = useMemo(
+    () =>
+      jobs
+        .filter((job) => liveStatuses(job.status))
+        .map((job) => job.arkId)
+        .join(","),
+    [jobs],
+  );
   const modeMeta = MODES.find((item) => item.id === mode)!;
   const ratioLocked = mode === "frames" || mode === "edit" || mode === "extend";
   const durationLocked = (provider === "ark" || provider === "happywan") && mode === "edit";
-  const refAssetCount =
-    images.length + videos.length + audios.length + files.length + links.length;
+  const refAssetCount = images.length + videos.length + audios.length + files.length + links.length;
   const hasMedia =
     mode === "frames"
       ? provider === "happywan"
         ? Boolean(firstFrame || lastFrame)
         : Boolean(firstFrame)
-      : mode === "script"
-        ? false
-        : mode === "refs"
-          ? refAssetCount > 0
-          : videos.length > 0;
+      : mode === "refs" || mode === "edit" || mode === "extend"
+        ? refAssetCount > 0
+        : false;
   const needsPrompt = provider === "ark" || !hasMedia;
   const hint =
     provider === "happywan"
@@ -305,15 +540,7 @@ export default function Studio() {
       : provider === "dashscope"
         ? modeMeta.wanHint
         : modeMeta.hint;
-  const displayVersion =
-    provider === "happywan"
-      ? settings?.model?.toLowerCase().includes("prime")
-        ? "PRIME"
-        : ""
-      : meta.version;
 
-  // Seedance / Wan / HappyWan price for the current model, length, and resolution.
-  // A locked or automatic length is sent as -1, so the quote is a range.
   const priceEstimate = useMemo(() => {
     const inputSeconds = videos.length
       ? Math.max(videos.reduce((sum, item) => sum + (item.duration ?? 0), 0), 1)
@@ -326,7 +553,6 @@ export default function Studio() {
       maxDuration: meta.maxDuration,
       inputSeconds,
       baseUrl: settings?.baseUrl,
-      currency: "USD",
     });
   }, [
     settings?.model,
@@ -339,31 +565,6 @@ export default function Studio() {
     meta.maxDuration,
     videos,
   ]);
-
-  const priceTitle = priceEstimate
-    ? [
-        `${priceEstimate.label} · ${priceEstimate.resolution} · ${priceEstimate.note}`,
-        priceEstimate.rate !== undefined ? `$${priceEstimate.rate}/s` : undefined,
-        priceEstimate.ratePerM !== undefined
-          ? `${priceEstimate.currency} ${priceEstimate.ratePerM}/1M tokens`
-          : undefined,
-        priceEstimate.tokens ? `~${priceEstimate.tokens.max.toLocaleString()} tokens` : undefined,
-        priceEstimate.promoApplied && priceEstimate.promoEndsAt
-          ? `promo until ${new Date(priceEstimate.promoEndsAt).toLocaleDateString()}`
-          : undefined,
-        priceEstimate.adaptive
-          ? `auto length ${priceEstimate.seconds.min}–${priceEstimate.seconds.max}s`
-          : `${priceEstimate.seconds.min}s`,
-      ]
-        .filter(Boolean)
-        .join(" · ")
-    : "";
-
-  useEffect(() => {
-    if (!recording) return;
-    const timer = window.setInterval(() => setNow(new Date()), 80);
-    return () => window.clearInterval(timer);
-  }, [recording]);
 
   const refreshJobs = useCallback(async () => {
     const list = await readJson<Job[]>(await fetch("/api/tasks"));
@@ -386,7 +587,6 @@ export default function Studio() {
       .catch(() => undefined);
   }, [refreshJobs]);
 
-  // Keep form values inside the active provider's limits.
   useEffect(() => {
     if (!meta.ratios.includes(ratio)) setRatio("16:9");
     if (duration < meta.minDuration) setDuration(meta.minDuration);
@@ -398,7 +598,6 @@ export default function Studio() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [provider]);
 
-  // Frames mode books first/last stills only, so keep the URL picker on image.
   useEffect(() => {
     if (mode === "frames" && urlKind !== "image") setUrlKind("image");
   }, [mode, urlKind]);
@@ -406,16 +605,35 @@ export default function Studio() {
   useEffect(() => {
     const ids = pendingKey.split(",").filter(Boolean);
     if (!ids.length) return;
-    const timer = window.setInterval(async () => {
+    let hadPollError = false;
+    const poll = async () => {
       for (const arkId of ids) {
         try {
-          const next = await readJson<Job>(await fetch(`/api/tasks/${arkId}`));
-          setJobs((current) => current.map((item) => (item.id === next.id || item.arkId === next.arkId ? next : item)));
+          const response = await fetch(`/api/tasks/${arkId}`);
+          if (!response.ok) {
+            if (response.status === 429 || response.status >= 500) continue;
+            const body = (await response.json().catch(() => ({}))) as { error?: string };
+            hadPollError = true;
+            setError(body.error || `Task check failed (${response.status})`);
+            continue;
+          }
+          const next = (await response.json()) as Job;
+          if (hadPollError) {
+            hadPollError = false;
+            setError("");
+          }
+          setJobs((current) => {
+            const existing = current.find((item) => item.id === next.id || item.arkId === next.arkId);
+            if (existing && sameJobData(existing, next)) return current;
+            return current.map((item) => (item.id === next.id || item.arkId === next.arkId ? next : item));
+          });
         } catch {
-          // Keep polling; the provider can 429 under load.
+          // Keep polling on transient network errors.
         }
       }
-    }, 4000);
+    };
+    void poll();
+    const timer = window.setInterval(() => void poll(), 4000);
     return () => window.clearInterval(timer);
   }, [pendingKey]);
 
@@ -446,7 +664,7 @@ export default function Studio() {
     const max = maxFor(kind);
     if (mode === "frames") {
       if (kind !== "image") {
-        setError("Frames mode takes stills only — the opening and closing frames must be images.");
+        setError("Frames mode accepts images only.");
         return;
       }
       if (!firstFrame) setFirstFrame(ref);
@@ -455,51 +673,43 @@ export default function Studio() {
     }
     if (kind === "file" || kind === "link") {
       if (provider !== "dashscope") {
-        setError("Files and web links are a Wan 3.0 feature.");
+        setError("Files and links are only supported by Wan.");
         return;
       }
-      if (files.length && kind === "link") {
-        setError("Wan 3.0 cannot combine a file and a web link.");
-        return;
-      }
-      if (links.length && kind === "file") {
-        setError("Wan 3.0 cannot combine a file and a web link.");
+      if ((files.length && kind === "link") || (links.length && kind === "file")) {
+        setError("Wan cannot combine a file and a web link.");
         return;
       }
       if (kind === "file") setFiles([ref]);
       else setLinks([ref]);
       return;
     }
-    const setter =
-      kind === "image" ? setImages : kind === "video" ? setVideos : setAudios;
+    const setter = kind === "image" ? setImages : kind === "video" ? setVideos : setAudios;
     setter((current) => {
       if (current.length >= max) {
-        const name =
-          provider === "happywan" ? "HappyWan" : provider === "dashscope" ? "Wan 3.0" : "Seedance 2.5";
-        setError(`${name} allows ${max} ${kind}${max > 1 ? "s" : ""} per request.`);
+        setError(`${meta.label} allows up to ${max} ${kind}${max > 1 ? "s" : ""}.`);
         return current;
       }
       return [...current, ref];
     });
   }
 
-  // Keep clip durations in sync so input billing is exact when possible.
-  function rememberDuration(ref: MediaRef) {
+  const rememberDuration = useCallback((ref: MediaRef) => {
     const src = ref.id ? `/api/media/uploads/${ref.id}` : ref.url;
     if (!src) return;
     probeVideoDuration(src)
-      .then((duration) => {
-        if (!duration) return;
+      .then((clipDuration) => {
+        if (!clipDuration) return;
         setVideos((current) =>
           current.map((item) =>
             (ref.id && item.id === ref.id) || (ref.url && item.url === ref.url)
-              ? { ...item, duration }
+              ? { ...item, duration: clipDuration }
               : item,
           ),
         );
       })
       .catch(() => undefined);
-  }
+  }, []);
 
   async function addFiles(fileList: FileList | File[]) {
     setError("");
@@ -510,7 +720,7 @@ export default function Studio() {
         await fetch("/api/upload", { method: "POST", body }),
       );
       if (saved.kind === "file") {
-        setError("Wan 3.0 files must be public URLs — paste one below instead of uploading.");
+        setError("Files must be public URLs — paste the link below.");
         continue;
       }
       const ref: MediaRef = {
@@ -532,6 +742,30 @@ export default function Studio() {
     appendRef(urlKind, ref);
     setUrlValue("");
     if (urlKind === "video") rememberDuration(ref);
+  }
+
+  async function quickSwitchProvider(nextProvider: Provider) {
+    if (nextProvider === provider || switching) return;
+    setSwitching(true);
+    setError("");
+    try {
+      const next = await readJson<PublicSettings>(
+        await fetch("/api/settings", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ provider: nextProvider }),
+        }),
+      );
+      setSettings(next);
+      setSheetProvider(next.provider);
+      setBaseUrl(next.baseUrl);
+      setModel(next.model);
+      if (!next.hasKey) setSettingsOpen(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not switch provider.");
+    } finally {
+      setSwitching(false);
+    }
   }
 
   async function generate() {
@@ -568,7 +802,7 @@ export default function Studio() {
       setJobs((current) => [job, ...current.filter((item) => item.id !== job.id)]);
       setActiveId(job.id);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not create the take.");
+      setError(err instanceof Error ? err.message : "Could not start generation.");
     } finally {
       setBusy(false);
     }
@@ -605,7 +839,7 @@ export default function Studio() {
     }
   }
 
-  async function downloadWebm(job: Job) {
+  const downloadWebm = useCallback(async (job: Job) => {
     setWebmBusy(true);
     setError("");
     try {
@@ -628,107 +862,120 @@ export default function Studio() {
     } finally {
       setWebmBusy(false);
     }
-  }
+  }, []);
 
-  async function cancelActive() {
-    if (!active) return;
-    const next = await readJson<Job>(await fetch(`/api/tasks/${active.arkId}`, { method: "DELETE" }));
-    setJobs((current) => current.map((item) => (item.id === next.id ? next : item)));
-  }
+  const cancelActive = useCallback(async () => {
+    const current = activeRef.current;
+    if (!current) return;
+    const next = await readJson<Job>(await fetch(`/api/tasks/${current.arkId}`, { method: "DELETE" }));
+    setJobs((list) => list.map((item) => (item.id === next.id ? next : item)));
+  }, []);
 
-  // Clicking a take always starts from the top of the reel.
-  function selectTake(job: Job) {
-    if (job.id === active?.id) {
+  const selectTake = useCallback((job: Job) => {
+    if (job.id === activeRef.current?.id) {
       const player = playerRef.current;
       if (player) player.currentTime = 0;
       return;
     }
     setActiveId(job.id);
-  }
+  }, []);
 
-  function continueTake(kind: "extend" | "frames") {
-    if (!active) return;
-    if (kind === "extend" && videoSrc(active)) {
-      setMode("extend");
-      const previous: MediaRef = {
-        kind: "video",
-        name: "Previous take",
-        url: active.videoUrl || undefined,
-        duration: active.params.duration > 0 ? active.params.duration : undefined,
-      };
-      setVideos([previous]);
-      if (previous.duration === undefined) rememberDuration(previous);
-      setPrompt(
-        provider === "ark"
-          ? "Extend @Video1 forward. Keep the same lens, pace, and character. "
-          : "Extend Video 1 forward. Keep the same lens, pace, and character. ",
-      );
-    }
-    if (kind === "frames") {
-      const frame = active.localLastFrame || active.lastFrameUrl;
-      if (!frame) {
-        setError("Turn on “return last frame” before chaining stills.");
-        return;
-      }
-      setMode("frames");
-      setFirstFrame({ kind: "image", name: "Last frame", url: active.lastFrameUrl || frame });
-    }
-  }
+  const extendActive = useCallback(() => {
+    const current = activeRef.current;
+    if (!current || !videoSrc(current)) return;
+    setMode("extend");
+    const previous: MediaRef = {
+      kind: "video",
+      name: "Previous video",
+      url: current.videoUrl || undefined,
+      duration: current.params.duration > 0 ? current.params.duration : undefined,
+    };
+    setVideos([previous]);
+    if (previous.duration === undefined) rememberDuration(previous);
+    setPrompt(
+      providerRef.current === "ark"
+        ? "Extend @Video1 forward. Keep the same camera, pace, and subject. "
+        : "Extend Video 1 forward. Keep the same camera, pace, and subject. ",
+    );
+  }, [rememberDuration]);
 
-  const leaderNumber = recording ? 8 - (Math.floor(now.getSeconds() % 8) ) : 8;
+  const chainLastFrame = useCallback(() => {
+    const current = activeRef.current;
+    if (!current) return;
+    const frame = current.localLastFrame || current.lastFrameUrl;
+    if (!frame) {
+      setError("Enable “Last frame” before chaining from the last frame.");
+      return;
+    }
+    setMode("frames");
+    setFirstFrame({ kind: "image", name: "Last frame", url: current.lastFrameUrl || frame });
+  }, []);
+
+  const reusePrompt = useCallback((text: string) => {
+    setPrompt(text);
+  }, []);
+
   const sheetConfig = settings?.providers[sheetProvider];
   const sheetMeta = PROVIDERS[sheetProvider];
-  const pageCount = Math.max(1, Math.ceil(jobs.length / TAKES_PER_PAGE));
-  const stripPageSafe = Math.min(Math.max(0, stripPage), pageCount - 1);
-  const pageStart = stripPageSafe * TAKES_PER_PAGE;
-  const pageJobs = jobs.slice(pageStart, pageStart + TAKES_PER_PAGE);
-
-  // Keep the page containing the selected take in view.
-  useEffect(() => {
-    if (!activeId) return;
-    const index = jobs.findIndex((job) => job.id === activeId);
-    if (index >= 0) setStripPage(Math.floor(index / TAKES_PER_PAGE));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeId, jobs.length]);
 
   return (
-    <div className="studio">
-      <div className="grain" />
-      <header className="mast">
-        <div className="brand">
-          <div className="eyebrow">{meta.eyebrow}</div>
-          <h1 className="wordmark">
-            {meta.word} {displayVersion ? <span>{displayVersion}</span> : null}
-          </h1>
-        </div>
-        <div className="mast-actions">
-          <button className="ghost" type="button" onClick={() => setSettingsOpen(true)}>
-            {settings?.hasKey ? `${meta.word} ·${settings.keyTail}` : "API key"}
+    <div className="app">
+      <header className="topbar">
+        <nav className="nav-group" aria-label="Mode">
+          {MODES.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              className={`mode-btn ${mode === item.id ? "active" : ""}`}
+              onClick={() => setMode(item.id)}
+            >
+              {item.label}
+            </button>
+          ))}
+        </nav>
+
+        <div className="topbar-right">
+          <div className="segmented" role="tablist" aria-label="Provider">
+            {PROVIDER_ORDER.map((id) => (
+              <button
+                key={id}
+                type="button"
+                role="tab"
+                aria-selected={provider === id}
+                disabled={switching}
+                className={`seg-btn ${provider === id ? "active" : ""}`}
+                onClick={() => quickSwitchProvider(id)}
+              >
+                {PROVIDERS[id].label}
+              </button>
+            ))}
+          </div>
+
+          <button
+            className="btn"
+            type="button"
+            onClick={() => {
+              switchSheetProvider(provider);
+              setSettingsOpen(true);
+            }}
+          >
+            {settings?.hasKey ? "Settings" : "Add API key"}
           </button>
         </div>
       </header>
 
-      {error ? <div className="banner">{error}</div> : null}
+      {error ? (
+        <div className="error-bar" role="alert">
+          <span>{error}</span>
+          <button className="btn-subtle" type="button" onClick={() => setError("")} aria-label="Dismiss">
+            ×
+          </button>
+        </div>
+      ) : null}
 
-      <div className="layout">
-        <aside className="rail">
-          <div className="section-label">Magazine</div>
-          {MODES.map((item) => (
-            <button
-              key={item.id}
-              className={`mode ${mode === item.id ? "active" : ""}`}
-              type="button"
-              onClick={() => setMode(item.id)}
-            >
-              <b>{item.title}</b>
-              <span>{item.line}</span>
-            </button>
-          ))}
-          <p className="hint">{hint}</p>
-        </aside>
-
-        <section className="desk">
-          <div className="script">
+      <main className="workspace">
+        <section className="panel">
+          <div className="prompt-wrap">
             <textarea
               value={prompt}
               onChange={(event) => setPrompt(event.target.value)}
@@ -738,102 +985,25 @@ export default function Studio() {
                   generate().catch(() => undefined);
                 }
               }}
-              placeholder={
-                provider === "ark"
-                  ? "Action, camera, light, dialogue, sound. Cite @Image1 / @Video1 / @Audio1 when assets are loaded."
-                  : "Action, camera, light, dialogue, sound. Cite Image 1 / Video 1 / Audio 1 when assets are loaded."
-              }
+              placeholder="Describe the shot… (Ctrl+Enter to generate)"
             />
             {citations.length ? (
               <div className="chips">
-                <button className="chip" type="button" onClick={() => setPrompt((current) => `${current} ${citations.join(" ")}`.trim())}>
-                  Insert {citations.join(" ")}
-                </button>
-              </div>
-            ) : null}
-          </div>
-
-          <div className="controls">
-            <label className="field">
-              <span>Duration</span>
-              <div className="slider-row">
-                <input
-                  type="range"
-                  min={meta.minDuration}
-                  max={meta.maxDuration}
-                  value={duration}
-                  disabled={durationLocked || autoDuration}
-                  onChange={(event) => setDuration(Number(event.target.value))}
-                />
-                <strong>{durationLocked || autoDuration ? "auto" : `${duration}s`}</strong>
-              </div>
-            </label>
-            <label className="field">
-              <span>Ratio</span>
-              <select value={ratioLocked ? "adaptive" : ratio} disabled={ratioLocked} onChange={(event) => setRatio(event.target.value as Ratio)}>
-                {meta.ratios.map((item) => (
-                  <option key={item} value={item}>
-                    {item}
-                  </option>
+                {citations.map((tag) => (
+                  <button
+                    key={tag}
+                    className="chip"
+                    type="button"
+                    onClick={() => setPrompt((current) => `${current} ${tag}`.trim())}
+                  >
+                    + {tag}
+                  </button>
                 ))}
-              </select>
-            </label>
-            <label className="field">
-              <span>Resolution</span>
-              <select value={resolution} onChange={(event) => setResolution(event.target.value as Resolution)}>
-                <option value="1080p">1080p</option>
-                <option value="720p">720p</option>
-                <option value="480p">480p</option>
-              </select>
-            </label>
-            {meta.features.outputFormat ? (
-              <label className="field">
-                <span>Print</span>
-                <select value={outputFormat} onChange={(event) => setOutputFormat(event.target.value as OutputFormat)}>
-                  <option value="mp4">MP4 · delivery</option>
-                  <option value="mov">MOV · grade / key</option>
-                </select>
-              </label>
+              </div>
             ) : null}
           </div>
 
-          <div className="toggles">
-            <label className="toggle">
-              <input type="checkbox" checked={generateAudio} onChange={(event) => setGenerateAudio(event.target.checked)} />
-              <span>Sync audio</span>
-            </label>
-            <label className="toggle">
-              <input type="checkbox" checked={watermark} onChange={(event) => setWatermark(event.target.checked)} />
-              <span>Watermark</span>
-            </label>
-            {meta.features.returnLastFrame ? (
-              <label className="toggle">
-                <input type="checkbox" checked={returnLastFrame} onChange={(event) => setReturnLastFrame(event.target.checked)} />
-                <span>Last frame</span>
-              </label>
-            ) : null}
-            {meta.features.webSearch ? (
-              <label className="toggle">
-                <input type="checkbox" checked={webSearch} onChange={(event) => setWebSearch(event.target.checked)} />
-                <span>Web search</span>
-              </label>
-            ) : null}
-            {meta.features.promptExtend ? (
-              <label className="toggle">
-                <input type="checkbox" checked={promptExtend} onChange={(event) => setPromptExtend(event.target.checked)} />
-                <span>Prompt extend</span>
-              </label>
-            ) : null}
-            <label className="toggle">
-              <input
-                type="checkbox"
-                checked={autoDuration || durationLocked}
-                disabled={durationLocked}
-                onChange={(event) => setAutoDuration(event.target.checked)}
-              />
-              <span>Auto length</span>
-            </label>
-          </div>
+          <p className="hint-line">{hint}</p>
 
           {mode !== "script" ? (
             <div className="media">
@@ -852,8 +1022,8 @@ export default function Studio() {
                 onClick={() => fileRef.current?.click()}
               >
                 {mode === "frames"
-                  ? "Drop the opening still, then the closing still — or click to browse."
-                  : "Drop stills, clips, or audio into the gate — or click to browse."}
+                  ? "Drop first / last image here, or click to browse"
+                  : "Drop images, videos, or audio here, or click to browse"}
                 <input
                   ref={fileRef}
                   type="file"
@@ -870,17 +1040,18 @@ export default function Studio() {
                   }}
                 />
               </div>
+
               <form className="url-row" onSubmit={addUrl}>
                 <select value={urlKind} onChange={(event) => setUrlKind(event.target.value as MediaKind)}>
-                  <option value="image">Image URL</option>
+                  <option value="image">Image</option>
                   {mode !== "frames" ? (
                     <>
-                      <option value="video">Video URL</option>
-                      <option value="audio">Audio URL</option>
+                      <option value="video">Video</option>
+                      <option value="audio">Audio</option>
                       {provider === "dashscope" ? (
                         <>
-                          <option value="file">File URL</option>
-                          <option value="link">Web link</option>
+                          <option value="file">File</option>
+                          <option value="link">Link</option>
                         </>
                       ) : null}
                     </>
@@ -889,294 +1060,293 @@ export default function Studio() {
                 <input
                   value={urlValue}
                   onChange={(event) => setUrlValue(event.target.value)}
-                  placeholder={provider === "ark" ? "https://… or asset://…" : "https://… or oss://…"}
+                  placeholder="Paste URL…"
                 />
-                <button className="ghost" type="submit">
-                  Load
+                <button className="btn" type="submit">
+                  Add
                 </button>
               </form>
+
               <div className="assets">
-                {mode === "frames" && firstFrame ? (
-                  <AssetCard item={firstFrame} citation="first frame" onRemove={() => setFirstFrame(undefined)} />
-                ) : null}
-                {mode === "frames" && lastFrame ? (
-                  <AssetCard item={lastFrame} citation="last frame" onRemove={() => setLastFrame(undefined)} />
-                ) : null}
-                {mode !== "frames"
-                  ? images.map((item, index) => (
-                      <AssetCard
-                        key={`${item.id || item.url}-${index}`}
+                {mode === "frames" ? (
+                  <>
+                    {firstFrame ? (
+                      <AssetRow item={firstFrame} citation="First frame" onRemove={() => setFirstFrame(undefined)} />
+                    ) : null}
+                    {lastFrame ? (
+                      <AssetRow item={lastFrame} citation="Last frame" onRemove={() => setLastFrame(undefined)} />
+                    ) : null}
+                  </>
+                ) : (
+                  (
+                    [
+                      ["Image", images, setImages],
+                      ["Video", videos, setVideos],
+                      ["Audio", audios, setAudios],
+                      ["File", files, setFiles],
+                      ["Link", links, setLinks],
+                    ] as const
+                  ).flatMap(([label, list, setter]) =>
+                    list.map((item, index) => (
+                      <AssetRow
+                        key={`${label}-${item.id || item.url}-${index}`}
                         item={item}
-                        citation={cite("Image", index)}
-                        onRemove={() => setImages((current) => current.filter((_, i) => i !== index))}
+                        citation={cite(label, index)}
+                        onRemove={() => setter((current) => current.filter((_, i) => i !== index))}
                       />
-                    ))
-                  : null}
-                {mode !== "frames"
-                  ? videos.map((item, index) => (
-                      <AssetCard
-                        key={`${item.id || item.url}-${index}`}
-                        item={item}
-                        citation={cite("Video", index)}
-                        onRemove={() => setVideos((current) => current.filter((_, i) => i !== index))}
-                      />
-                    ))
-                  : null}
-                {mode !== "frames"
-                  ? audios.map((item, index) => (
-                      <AssetCard
-                        key={`${item.id || item.url}-${index}`}
-                        item={item}
-                        citation={cite("Audio", index)}
-                        onRemove={() => setAudios((current) => current.filter((_, i) => i !== index))}
-                      />
-                    ))
-                  : null}
-                {mode !== "frames"
-                  ? files.map((item, index) => (
-                      <AssetCard
-                        key={`${item.id || item.url}-${index}`}
-                        item={item}
-                        citation={cite("File", index)}
-                        onRemove={() => setFiles((current) => current.filter((_, i) => i !== index))}
-                      />
-                    ))
-                  : null}
-                {mode !== "frames"
-                  ? links.map((item, index) => (
-                      <AssetCard
-                        key={`${item.id || item.url}-${index}`}
-                        item={item}
-                        citation={cite("Link", index)}
-                        onRemove={() => setLinks((current) => current.filter((_, i) => i !== index))}
-                      />
-                    ))
-                  : null}
+                    )),
+                  )
+                )}
               </div>
             </div>
           ) : null}
 
-          <div className="roll">
-            <span className="eyebrow">{settings?.model || meta.word.toLowerCase()}</span>
-            <div className="roll-actions">
-              {priceEstimate ? (
-                <span className="price" title={priceTitle}>
-                  <b>{formatPriceRange(priceEstimate)}</b>
-                  <small>
-                    {priceEstimate.adaptive ? `auto · ${resolution}` : `${duration}s · ${resolution}`}
-                  </small>
-                </span>
-              ) : null}
-              <button className="primary" type="button" disabled={busy || (needsPrompt && !prompt.trim())} onClick={() => generate()}>
-                {busy ? "Queuing…" : "Launch"}
-              </button>
-            </div>
-          </div>
-        </section>
+          <div className="controls">
+            <label className="control">
+              <div className="control-head">
+                <span>Duration</span>
+                <strong>{durationLocked || autoDuration ? "Auto" : `${duration}s`}</strong>
+              </div>
+              <input
+                type="range"
+                min={meta.minDuration}
+                max={meta.maxDuration}
+                value={duration}
+                disabled={durationLocked || autoDuration}
+                onChange={(event) => setDuration(Number(event.target.value))}
+              />
+            </label>
 
-        <section className="gate">
-          <div className="viewport">
-            {recording && !videoSrc(active) ? (
-              <div className="leader">
-                <div className="leader-ring">
-                  <span>{leaderNumber}</span>
-                </div>
+            <label className="control">
+              <div className="control-head">
+                <span>Aspect ratio</span>
               </div>
-            ) : videoSrc(active) ? (
-              // No autoPlay/loop: new takes wait on their first frame, and the
-              // key remounts the player so switching takes always rewinds.
-              <video key={active?.id} ref={playerRef} src={videoSrc(active)} controls />
-            ) : (
-              <div className="gate-empty">
-                <div>
-                  <b>NO SIGNAL</b>
-                  <p>Takes land here. Result URLs are copied locally so they outlive the 24-hour expiry.</p>
-                </div>
+              <select
+                value={ratioLocked ? "adaptive" : ratio}
+                disabled={ratioLocked}
+                onChange={(event) => setRatio(event.target.value as Ratio)}
+              >
+                {meta.ratios.map((item) => (
+                  <option key={item} value={item}>
+                    {item}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="control">
+              <div className="control-head">
+                <span>Resolution</span>
               </div>
-            )}
+              <select value={resolution} onChange={(event) => setResolution(event.target.value as Resolution)}>
+                <option value="1080p">1080p</option>
+                <option value="720p">720p</option>
+                <option value="480p">480p</option>
+              </select>
+            </label>
+
+            {meta.features.outputFormat ? (
+              <label className="control">
+                <div className="control-head">
+                  <span>Format</span>
+                </div>
+                <select value={outputFormat} onChange={(event) => setOutputFormat(event.target.value as OutputFormat)}>
+                  <option value="mp4">MP4</option>
+                  <option value="mov">MOV</option>
+                </select>
+              </label>
+            ) : null}
           </div>
-          <div className="job-meta">
-            <div className={`status ${active?.status || ""}`}>{active?.status || "idle"}</div>
-            <h2>{active ? active.mode.toUpperCase() : "EMPTY GATE"}</h2>
-            <p>{active?.prompt || "Queue a generation to fill the gate."}</p>
-            {active?.model ? <small>{active.model}</small> : null}
-            {active?.error ? <p>{active.error}</p> : null}
+
+          <div className="toggles">
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={generateAudio}
+                onChange={(event) => setGenerateAudio(event.target.checked)}
+              />
+              <span>Audio</span>
+            </label>
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={watermark}
+                onChange={(event) => setWatermark(event.target.checked)}
+              />
+              <span>Watermark</span>
+            </label>
+            {meta.features.returnLastFrame ? (
+              <label className="check">
+                <input
+                  type="checkbox"
+                  checked={returnLastFrame}
+                  onChange={(event) => setReturnLastFrame(event.target.checked)}
+                />
+                <span>Last frame</span>
+              </label>
+            ) : null}
+            {meta.features.webSearch ? (
+              <label className="check">
+                <input
+                  type="checkbox"
+                  checked={webSearch}
+                  onChange={(event) => setWebSearch(event.target.checked)}
+                />
+                <span>Web search</span>
+              </label>
+            ) : null}
+            {meta.features.promptExtend ? (
+              <label className="check">
+                <input
+                  type="checkbox"
+                  checked={promptExtend}
+                  onChange={(event) => setPromptExtend(event.target.checked)}
+                />
+                <span>Prompt extend</span>
+              </label>
+            ) : null}
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={autoDuration || durationLocked}
+                disabled={durationLocked}
+                onChange={(event) => setAutoDuration(event.target.checked)}
+              />
+              <span>Auto length</span>
+            </label>
           </div>
-          {active ? (
-            <div className="toggles">
-              {liveStatuses(active.status) ? (
-                <button className="danger" type="button" onClick={() => cancelActive()}>
-                  Cancel
-                </button>
-              ) : null}
-              {active.status === "succeeded" ? (
+
+          <div className="composer-foot">
+            <div className="price-note">
+              {settings?.model || meta.label}
+              {priceEstimate ? (
                 <>
-                  <a className="ghost" href={videoSrc(active)} download>
-                    Download
-                  </a>
-                  {active.localVideo ? (
-                    <button className="ghost" type="button" disabled={webmBusy} onClick={() => downloadWebm(active)}>
-                      {webmBusy ? "Encoding WebM…" : "WebM"}
-                    </button>
-                  ) : null}
-                  <button className="ghost" type="button" onClick={() => continueTake("extend")}>
-                    Extend this
-                  </button>
-                  {active.provider !== "dashscope" || active.localLastFrame || active.lastFrameUrl ? (
-                    <button className="ghost" type="button" onClick={() => continueTake("frames")}>
-                      Next from last frame
-                    </button>
-                  ) : null}
+                  {" · "}
+                  <b>{formatPriceRange(priceEstimate)}</b>
                 </>
               ) : null}
             </div>
-          ) : null}
+            <button
+              className="btn btn-primary"
+              type="button"
+              disabled={busy || (needsPrompt && !prompt.trim())}
+              onClick={() => generate()}
+            >
+              {busy ? "Starting…" : "Generate"}
+            </button>
+          </div>
         </section>
-      </div>
 
-      <section className="strip">
-        <div className="strip-head">
-          <div className="section-label">Stripboard</div>
-          <span className="eyebrow">{jobs.length} takes</span>
-          {pageCount > 1 ? (
-            <div className="pager">
-              <button
-                className="ghost"
-                type="button"
-                disabled={stripPageSafe === 0}
-                onClick={() => setStripPage(stripPageSafe - 1)}
-              >
-                ‹ Prev
-              </button>
-              <span className="eyebrow">
-                {stripPageSafe + 1} / {pageCount}
-              </span>
-              <button
-                className="ghost"
-                type="button"
-                disabled={stripPageSafe >= pageCount - 1}
-                onClick={() => setStripPage(stripPageSafe + 1)}
-              >
-                Next ›
-              </button>
-            </div>
-          ) : null}
-        </div>
-        <div className="takes">
-          {pageJobs.length ? (
-            pageJobs.map((job) => (
-              <button
-                key={job.id}
-                className={`take ${job.id === active?.id ? "active" : ""}`}
-                type="button"
-                onClick={() => selectTake(job)}
-              >
-                <div className="take-thumb">
-                  {videoSrc(job) ? <video src={videoSrc(job)} muted /> : job.status.toUpperCase()}
-                </div>
-                <div className="take-body">
-                  <div className={`status ${job.status}`}>{job.status}</div>
-                  <b>{job.prompt}</b>
-                  {job.model ? <small>{job.model}</small> : null}
-                </div>
-              </button>
-            ))
-          ) : (
-            <p className="hint">No takes yet. Write a scene and hit launch.</p>
-          )}
-        </div>
-      </section>
+        <PreviewPanel
+          active={active}
+          webmBusy={webmBusy}
+          playerRef={playerRef}
+          onCancel={cancelActive}
+          onWebm={downloadWebm}
+          onExtend={extendActive}
+          onLastFrame={chainLastFrame}
+          onReusePrompt={reusePrompt}
+        />
+      </main>
+
+      <HistorySection jobs={jobs} activeId={active?.id} onSelect={selectTake} />
 
       {settingsOpen ? (
-        <div className="veil" onClick={() => settings?.hasKey && setSettingsOpen(false)}>
-          <form className="sheet" onClick={(event) => event.stopPropagation()} onSubmit={saveSettings}>
-            <h2>PROJECTION BOOTH</h2>
+        <div className="modal-backdrop" onClick={() => settings?.hasKey && setSettingsOpen(false)}>
+          <form className="modal" onClick={(event) => event.stopPropagation()} onSubmit={saveSettings}>
+            <h2>Settings</h2>
             <p>{sheetMeta.sheetCopy}</p>
-            <label>
-              Provider
-              <select value={sheetProvider} onChange={(event) => switchSheetProvider(event.target.value as Provider)}>
-                <option value="ark">{PROVIDERS.ark.sheetLabel}</option>
-                <option value="dashscope">{PROVIDERS.dashscope.sheetLabel}</option>
-                <option value="happywan">{PROVIDERS.happywan.sheetLabel}</option>
-              </select>
-            </label>
-            <label>
-              API key
+
+            <div className="segmented" role="tablist" aria-label="Settings Provider">
+              {PROVIDER_ORDER.map((id) => (
+                <button
+                  key={id}
+                  type="button"
+                  role="tab"
+                  aria-selected={sheetProvider === id}
+                  className={`seg-btn ${sheetProvider === id ? "active" : ""}`}
+                  style={{ flex: 1 }}
+                  onClick={() => switchSheetProvider(id)}
+                >
+                  {PROVIDERS[id].label}
+                </button>
+              ))}
+            </div>
+
+            <label className="field">
+              <span>API key</span>
               <input
                 value={apiKey}
                 onChange={(event) => setApiKey(event.target.value)}
-                placeholder={sheetConfig?.hasKey ? `unchanged ·${sheetConfig.keyTail}` : sheetMeta.keyPlaceholder}
+                placeholder={sheetConfig?.hasKey ? `Saved (…${sheetConfig.keyTail})` : sheetMeta.keyPlaceholder}
                 type="password"
               />
             </label>
-            <label>
-              <span className="label-row">
-                Base URL
+
+            <label className="field">
+              <div className="field-head">
+                <span>Base URL</span>
                 {sheetMeta.baseUrlPresets ? (
-                  <span style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                  <div className="presets">
                     {sheetMeta.baseUrlPresets.map((preset) => (
                       <button
                         key={preset.label}
-                        className="ghost"
                         type="button"
+                        className={`preset ${baseUrl === preset.value ? "active" : ""}`}
                         onClick={() => setBaseUrl(preset.value)}
                       >
                         {preset.label}
                       </button>
                     ))}
-                  </span>
+                  </div>
                 ) : null}
-              </span>
+              </div>
               <input value={baseUrl} onChange={(event) => setBaseUrl(event.target.value)} />
             </label>
-            <label>
-              <span className="label-row">
-                Model
+
+            <label className="field">
+              <div className="field-head">
+                <span>Model</span>
                 {sheetMeta.modelPresets ? (
-                  <span style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                  <div className="presets">
                     {sheetMeta.modelPresets.map((preset) => (
                       <button
                         key={preset}
-                        className="ghost"
                         type="button"
+                        className={`preset ${model === preset ? "active" : ""}`}
                         onClick={() => setModel(preset)}
                       >
                         {preset}
                       </button>
                     ))}
-                  </span>
+                  </div>
                 ) : null}
-              </span>
+              </div>
               <input value={model} onChange={(event) => setModel(event.target.value)} />
             </label>
-            <label>
-              <span className="label-row">
-                Save folder
-                <button
-                  className="ghost"
-                  type="button"
-                  onClick={() => setOutputsDir("")}
-                  title="Use the built-in folder"
-                >
-                  Use built-in
+
+            <label className="field">
+              <div className="field-head">
+                <span>Save folder</span>
+                <button type="button" className="preset" onClick={() => setOutputsDir("")}>
+                  Default
                 </button>
-              </span>
+              </div>
               <input
                 value={outputsDir}
                 onChange={(event) => setOutputsDir(event.target.value)}
                 placeholder={settings?.outputsDirDefault || "data/outputs"}
               />
-              <small style={{ letterSpacing: 0, textTransform: "none" }}>
-                New MP4 archives and WebM exports land here. Empty = built-in folder. Existing takes keep playing from where they were saved.
-              </small>
+              <small>Leave empty for the built-in folder.</small>
             </label>
-            <div className="sheet-actions">
+
+            <div className="modal-foot">
               {settings?.hasKey ? (
-                <button className="ghost" type="button" onClick={() => setSettingsOpen(false)}>
+                <button className="btn" type="button" onClick={() => setSettingsOpen(false)}>
                   Close
                 </button>
               ) : null}
-              <button className="primary" type="submit">
+              <button className="btn btn-primary" type="submit">
                 Save
               </button>
             </div>
